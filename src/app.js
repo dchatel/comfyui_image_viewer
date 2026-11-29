@@ -204,6 +204,7 @@ let stripOn = false, thumbEls = new Map(), stripJump = true;
 
 function centerThumb(t) {
   const thumbs = $('#thumbs');
+  stopGlide();
   const x = t.offsetLeft - thumbs.offsetLeft + t.offsetWidth / 2;
   thumbs.scrollTo({ left: x - thumbs.clientWidth / 2, behavior: stripJump ? 'instant' : 'smooth' });
   stripJump = false;
@@ -249,17 +250,35 @@ function toggleStrip() {
   updateInfo();
 }
 
-// The strip scrolls by dragging (or the wheel); a drag never counts as a click on a thumbnail.
-let stripDrag = null;
+// The strip scrolls by dragging (with inertia) or the wheel. A drag never counts as a click on a thumbnail,
+// and pressing during a glide only stops it.
+let stripDrag = null, glide = 0;
+const stopGlide = () => { cancelAnimationFrame(glide); glide = 0; };
+
+function startGlide(v) {   // v in px/ms
+  let last = performance.now();
+  const step = now => {
+    const dt = now - last;
+    last = now;
+    $('#thumbs').scrollLeft -= v * dt;
+    v *= Math.pow(0.995, dt);   // friction: about 5 % speed lost every 10 ms
+    glide = Math.abs(v) > 0.02 ? requestAnimationFrame(step) : 0;
+  };
+  glide = requestAnimationFrame(step);
+}
+
 $('#thumbs').addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
-  stripDrag = { x: e.clientX, left: $('#thumbs').scrollLeft, moved: false };
+  const stopped = !!glide;
+  stopGlide();
+  stripDrag = { x: e.clientX, left: $('#thumbs').scrollLeft, moved: stopped, samples: [[e.timeStamp, e.clientX]] };
 });
 $('#thumbs').addEventListener('pointermove', e => {
   if (!stripDrag) return;
   const dx = e.clientX - stripDrag.x;
+  stripDrag.samples.push([e.timeStamp, e.clientX]);
   if (!stripDrag.moved && Math.abs(dx) < 4) return;
-  if (!stripDrag.moved) {
+  if (!$('#thumbs').classList.contains('dragging')) {
     stripDrag.moved = true;
     $('#thumbs').setPointerCapture(e.pointerId);
     $('#thumbs').classList.add('dragging');
@@ -267,14 +286,24 @@ $('#thumbs').addEventListener('pointermove', e => {
   $('#thumbs').scrollLeft = stripDrag.left - dx;
 });
 $('#thumbs').addEventListener('pointerup', e => {
-  const click = stripDrag && !stripDrag.moved;
+  if (!stripDrag) return;
+  const { moved, samples } = stripDrag;
   stripDrag = null;
   $('#thumbs').classList.remove('dragging');
-  const t = click && e.target.closest('.thumb');
+  if (moved) {
+    // Release speed over the last ~80 ms of movement.
+    const recent = samples.filter(([t]) => e.timeStamp - t < 80);
+    const [t0, x0] = recent[0] || samples[samples.length - 1];
+    const v = e.timeStamp > t0 ? (e.clientX - x0) / (e.timeStamp - t0) : 0;
+    if (Math.abs(v) > 0.1) startGlide(v);
+    return;
+  }
+  const t = e.target.closest('.thumb');
   if (t) show(entries.findIndex(n => n.name === t.dataset.name));
 });
 $('#thumbs').addEventListener('wheel', e => {
   e.preventDefault();
+  stopGlide();
   $('#thumbs').scrollLeft += e.deltaY + e.deltaX;
 }, { passive: false });
 $('#filters').addEventListener('click', e => {
@@ -384,6 +413,8 @@ addEventListener('keydown', e => {
   if (e.ctrlKey && e.key === 'o') pickFile();
   else if (e.key === 'ArrowRight') show(idx + 1);
   else if (e.key === 'ArrowLeft') show(idx - 1);
+  else if (e.key === 'PageDown') show(idx + 10);
+  else if (e.key === 'PageUp') show(idx - 10);
   else if (e.key === 'Home') show(0);
   else if (e.key === 'End') show(entries.length - 1);
   else if (e.key === 'Delete') toggleMark();

@@ -16,6 +16,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 | Key | Action |
 | --- | --- |
 | ← / → / Home / End | Previous / next / first / last file |
+| PageUp / PageDown | 10 files back / forward |
 | Wheel, drag | Zoom at the cursor, pan |
 | Double-click, `0`, `1` | Toggle fit / 100 %, fit, 100 % |
 | `L` | Lock zoom and position when changing file |
