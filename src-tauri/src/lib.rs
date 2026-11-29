@@ -10,6 +10,7 @@ use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_window_state::StateFlags;
 
 const MEDIA: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "mp4", "webm", "mov"];
 
@@ -159,6 +160,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Reopens on the screen, position and maximized state of the last close. The window starts
+        // hidden so it does not flash on the default screen first.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::VISIBLE)
+                .build(),
+        )
         .manage(DirWatcher::default())
         .manage(PendingUpdate::default())
         // thumb://localhost/<url-encoded path> (http://thumb.localhost/... on Windows)
