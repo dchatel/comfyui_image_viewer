@@ -21,9 +21,10 @@ body.strip #stage { bottom:104px; }
 #filters { flex:none; display:flex; flex-direction:column; justify-content:center; gap:4px; padding:0 8px; border-right:1px solid #2c2c2c; }
 #filters button { text-align:left; min-width:96px; }
 #filters b { float:right; font-weight:400; color:#999; margin-left:8px; }
-#thumbs { flex:1; display:flex; align-items:center; gap:6px; padding:0 8px; overflow-x:auto; overflow-y:hidden; }
-.thumb { position:relative; flex:none; height:84px; min-width:48px; display:flex; align-items:center; justify-content:center; border-radius:4px; outline:2px solid transparent; outline-offset:1px; cursor:pointer; background:#222; }
-.thumb img { height:84px; max-width:160px; object-fit:contain; border-radius:4px; display:block; }
+#thumbs { flex:1; display:flex; align-items:center; gap:6px; padding:0 8px; overflow:hidden; cursor:grab; }
+#thumbs.dragging { cursor:grabbing; }
+.thumb { position:relative; flex:none; width:112px; height:84px; display:flex; align-items:center; justify-content:center; border-radius:4px; outline:2px solid transparent; outline-offset:1px; cursor:pointer; background:#222; }
+.thumb img { max-width:100%; max-height:100%; object-fit:contain; border-radius:4px; display:block; }
 .thumb:hover { outline-color:#555; }
 .thumb.cur { outline:3px solid #6aa8ff; }
 .thumb.marked img { opacity:.45; }

@@ -195,15 +195,24 @@ function updateInfo() {
   document.querySelector('.thumb.cur')?.classList.remove('cur');
   const t = e && thumbEls.get(e.name);
   t?.classList.add('cur');
-  if (stripOn) t?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (stripOn && t) centerThumb(t);
 }
 
 // ---------- thumbnail strip ----------
-let stripOn = false, thumbEls = new Map();
+// stripJump: the next centering is instant (opening, filter or strip toggle); arrow navigation glides.
+let stripOn = false, thumbEls = new Map(), stripJump = true;
+
+function centerThumb(t) {
+  const thumbs = $('#thumbs');
+  const x = t.offsetLeft - thumbs.offsetLeft + t.offsetWidth / 2;
+  thumbs.scrollTo({ left: x - thumbs.clientWidth / 2, behavior: stripJump ? 'instant' : 'smooth' });
+  stripJump = false;
+}
 try { stripOn = localStorage.getItem('strip') === '1'; } catch {}
 
 // Rebuilds the strip in `entries` order, reusing the elements of files that did not change.
 function renderStrip() {
+  stripJump = true;
   const old = thumbEls;
   thumbEls = new Map();
   const frag = document.createDocumentFragment();
@@ -236,11 +245,32 @@ function toggleStrip() {
   document.body.classList.toggle('strip', stripOn);
   $('#stripBtn').classList.toggle('on', stripOn);
   fitted ? fit() : apply();
+  stripJump = true;
   updateInfo();
 }
 
-$('#thumbs').addEventListener('click', e => {
-  const t = e.target.closest('.thumb');
+// The strip scrolls by dragging (or the wheel); a drag never counts as a click on a thumbnail.
+let stripDrag = null;
+$('#thumbs').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  stripDrag = { x: e.clientX, left: $('#thumbs').scrollLeft, moved: false };
+});
+$('#thumbs').addEventListener('pointermove', e => {
+  if (!stripDrag) return;
+  const dx = e.clientX - stripDrag.x;
+  if (!stripDrag.moved && Math.abs(dx) < 4) return;
+  if (!stripDrag.moved) {
+    stripDrag.moved = true;
+    $('#thumbs').setPointerCapture(e.pointerId);
+    $('#thumbs').classList.add('dragging');
+  }
+  $('#thumbs').scrollLeft = stripDrag.left - dx;
+});
+$('#thumbs').addEventListener('pointerup', e => {
+  const click = stripDrag && !stripDrag.moved;
+  stripDrag = null;
+  $('#thumbs').classList.remove('dragging');
+  const t = click && e.target.closest('.thumb');
   if (t) show(entries.findIndex(n => n.name === t.dataset.name));
 });
 $('#thumbs').addEventListener('wheel', e => {
@@ -279,7 +309,11 @@ function actualSize() {
   view = { k: 1, x: (stage.clientWidth - w) / 2, y: (stage.clientHeight - h) / 2 };
   apply();
 }
-addEventListener('resize', () => fitted ? fit() : apply());
+addEventListener('resize', () => {
+  fitted ? fit() : apply();
+  const t = document.querySelector('.thumb.cur');
+  if (stripOn && t) { stripJump = true; centerThumb(t); }
+});
 
 stage.addEventListener('wheel', e => {
   e.preventDefault();
