@@ -1,0 +1,47 @@
+# Pushing a tag vX.Y.Z builds the Windows installer and publishes it as a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The installer version comes from the tag, so releasing never needs a version-bump commit.
+      - name: Set version from tag
+        shell: pwsh
+        run: |
+          $v = '${{ github.ref_name }}'.TrimStart('v')
+          $conf = 'src-tauri/tauri.conf.json'
+          (Get-Content $conf -Raw) -replace '"version": "[^"]+"', "`"version`": `"$v`"" | Set-Content $conf -NoNewline
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: ComfyUI Image Viewer ${{ github.ref_name }}
+          releaseBody: Download the `-setup.exe` installer below.
+          releaseDraft: false

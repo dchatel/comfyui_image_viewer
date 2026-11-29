@@ -30,6 +30,19 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 | F11 | Fullscreen |
 | Ctrl+O | Open a file (or drop one on the window) |
 
+## Download
+
+Installers are on the [Releases](https://github.com/dchatel/comfyui_image_viewer/releases) page.
+
+## Release
+
+Push a version tag; GitHub Actions builds the installer and publishes the release, using the tag as the version:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
 ## Build
 
 ```bash
