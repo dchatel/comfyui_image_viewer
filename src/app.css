@@ -1,0 +1,26 @@
+html, body { margin:0; height:100%; overflow:hidden; background:#111; color:#ddd; font:13px system-ui, sans-serif; }
+button, select { background:#333; color:#ddd; border:1px solid #444; border-radius:4px; padding:3px 10px; font:inherit; cursor:pointer; }
+button:hover, select:hover { background:#3d3d3d; }
+button.on { background:#2d4a73; border-color:#6aa8ff; }
+#bar { position:fixed; top:0; left:0; right:0; height:34px; display:flex; align-items:center; gap:10px; padding:0 10px; background:#1d1d1d; border-bottom:1px solid #2c2c2c; z-index:2; }
+#name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+#pos { color:#999; white-space:nowrap; }
+#markinfo { color:#ff6b6b; white-space:nowrap; }
+.spacer { flex:1; }
+#stage { position:fixed; top:34px; left:0; right:0; bottom:0; overflow:hidden; cursor:grab; user-select:none; }
+#stage.panning { cursor:grabbing; }
+#stage.marked::after { content:""; position:absolute; inset:0; box-shadow:inset 0 0 0 6px #e53935; pointer-events:none; }
+body.fs #bar { display:none; }
+body.fs #stage { top:0; }
+.media { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; }
+.media.pixel { image-rendering:pixelated; }
+#msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#888; font-size:15px; text-align:center; pointer-events:none; white-space:pre-line; }
+#wf { position:fixed; inset:0; z-index:5; }
+#modal { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; }
+#modal[hidden] { display:none; }
+#modal .box { background:#252525; border:1px solid #444; border-radius:8px; padding:18px 20px; max-width:460px; }
+#modal p { margin:0 0 14px; line-height:1.5; }
+#modal .buttons { display:flex; gap:8px; justify-content:flex-end; }
+#modalOk { background:#8b2323; border-color:#c0392b; }
+#toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#333; border:1px solid #555; padding:6px 14px; border-radius:6px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
+#toast.on { opacity:1; }

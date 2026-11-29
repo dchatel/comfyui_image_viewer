@@ -1,0 +1,142 @@
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+const MEDIA: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "mp4", "webm", "mov"];
+
+// Watcher of the folder currently shown; replaced on each open_path.
+#[derive(Default)]
+struct DirWatcher(Mutex<Option<RecommendedWatcher>>);
+
+#[derive(Serialize)]
+struct Entry {
+    name: String,
+    mtime: u64,
+}
+
+#[derive(Serialize)]
+struct Folder {
+    dir: String,
+    file: Option<String>,
+    entries: Vec<Entry>,
+    marks: Vec<String>,
+}
+
+fn is_media(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MEDIA.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn list(dir: &Path) -> Result<Vec<Entry>, String> {
+    let mut out = Vec::new();
+    // On Windows the entry metadata comes with the directory listing, so dates cost nothing extra.
+    for e in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() || !is_media(&e.path()) {
+            continue;
+        }
+        let mtime = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        out.push(Entry { name: e.file_name().to_string_lossy().into_owned(), mtime });
+    }
+    Ok(out)
+}
+
+// Marks survive a crash: they are stored per folder until trashed.
+fn marks_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("marks.json"))
+}
+
+fn load_marks(app: &AppHandle) -> HashMap<String, Vec<String>> {
+    marks_path(app)
+        .ok()
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_marks(app: AppHandle, dir: String, names: Vec<String>) -> Result<(), String> {
+    let mut all = load_marks(&app);
+    if names.is_empty() {
+        all.remove(&dir);
+    } else {
+        all.insert(dir, names);
+    }
+    let path = marks_path(&app)?;
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(path, serde_json::to_vec(&all).unwrap()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn trash_marks(app: AppHandle, dir: String, names: Vec<String>) -> Result<(), String> {
+    let paths: Vec<PathBuf> = names.iter().map(|n| Path::new(&dir).join(n)).filter(|p| p.exists()).collect();
+    if !paths.is_empty() {
+        trash::delete_all(&paths).map_err(|e| e.to_string())?;
+    }
+    set_marks(app, dir, Vec::new())
+}
+
+#[tauri::command]
+fn open_path(app: AppHandle, watcher: State<DirWatcher>, path: String) -> Result<Folder, String> {
+    let p = PathBuf::from(&path);
+    let (dir, file) = if p.is_dir() {
+        (p, None)
+    } else {
+        let dir = p.parent().ok_or("No parent folder")?.to_path_buf();
+        (dir, p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    };
+    let entries = list(&dir)?;
+    let emitter = app.clone();
+    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if res.is_ok() {
+            let _ = emitter.emit("dir-changed", ());
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    w.watch(&dir, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
+    *watcher.0.lock().unwrap() = Some(w);
+    let dir = dir.to_string_lossy().into_owned();
+    let marks = load_marks(&app).remove(&dir).unwrap_or_default();
+    Ok(Folder { dir, file, entries, marks })
+}
+
+#[tauri::command]
+fn list_dir(dir: String) -> Result<Vec<Entry>, String> {
+    list(Path::new(&dir))
+}
+
+#[tauri::command]
+fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn startup_path() -> Option<String> {
+    std::env::args().nth(1)
+}
+
+#[tauri::command]
+async fn pick_file(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .add_filter("Images and videos", MEDIA)
+        .blocking_pick_file()
+        .and_then(|f| f.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(DirWatcher::default())
+        .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, trash_marks, read_file, startup_path, pick_file])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

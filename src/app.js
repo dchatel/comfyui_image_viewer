@@ -1,0 +1,297 @@
+const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const win = window.__TAURI__.window.getCurrentWindow();
+const $ = s => document.querySelector(s);
+const stage = $('#stage'), msg = $('#msg');
+const VIDEO = /\.(mp4|webm|mov)$/i;
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a, b) => collator.compare(a.name, b.name);
+const SORTS = {
+  'date-desc': (a, b) => b.mtime - a.mtime || byName(b, a),
+  'date-asc': (a, b) => a.mtime - b.mtime || byName(a, b),
+  'name-desc': (a, b) => byName(b, a),
+  'name-asc': byName,
+};
+
+let dir = null, sep = '\\', entries = [], idx = -1, marks = new Set();
+let sort = 'date-desc', lock = false;
+let media = null, pending = null, natural = [0, 0], preloaded = [];
+let view = { k: 1, x: 0, y: 0 }, fitted = true;
+let reader = null, wfPath = null;
+
+try { sort = localStorage.getItem('sort') || sort; } catch {}
+$('#sort').value = sort;
+
+const fullPath = e => dir + sep + e.name;
+const srcOf = e => convertFileSrc(fullPath(e)) + '?v=' + e.mtime;
+const current = () => entries[idx];
+
+let toastTimer;
+function toast(text) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 1600);
+}
+
+// ---------- folder ----------
+async function openPath(path) {
+  if (!await flushMarks()) return;
+  let f;
+  try { f = await invoke('open_path', { path }); }
+  catch (e) { return toast(String(e)); }
+  dir = f.dir;
+  sep = dir.includes('\\') ? '\\' : '/';
+  marks = new Set(f.marks);
+  entries = f.entries.sort(SORTS[sort]);
+  const i = f.file ? entries.findIndex(e => e.name === f.file) : 0;
+  show(Math.max(0, i), true);
+}
+
+// Re-list after a change on disk. Staying on the newest file follows new outputs as they arrive.
+async function refresh() {
+  if (!dir) return;
+  const list = await invoke('list_dir', { dir });
+  const cur = current();
+  const newest = cur && entries.every(e => e.mtime <= cur.mtime);
+  entries = list.sort(SORTS[sort]);
+  const names = new Set(entries.map(e => e.name));
+  const before = marks.size;
+  marks = new Set([...marks].filter(n => names.has(n)));
+  if (marks.size !== before) saveMarks();
+  let i = cur ? entries.findIndex(e => e.name === cur.name) : 0;
+  if (newest) i = entries.reduce((b, e, j) => e.mtime > entries[b].mtime ? j : b, 0);
+  show(i < 0 ? Math.min(idx, entries.length - 1) : i);
+}
+let refreshTimer;
+listen('dir-changed', () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 300); });
+
+function setSort(s) {
+  sort = s;
+  try { localStorage.setItem('sort', s); } catch {}
+  const cur = current();
+  entries.sort(SORTS[sort]);
+  if (cur) show(entries.indexOf(cur));
+}
+
+// ---------- marks ----------
+function saveMarks() { invoke('set_marks', { dir, names: [...marks] }); }
+
+function toggleMark() {
+  const e = current();
+  if (!e) return;
+  marks.has(e.name) ? marks.delete(e.name) : marks.add(e.name);
+  saveMarks();
+  updateInfo();
+}
+
+// Ask before sending marked files to the Recycle Bin; false when the user cancels.
+function flushMarks() {
+  if (!marks.size) return Promise.resolve(true);
+  $('#modalText').textContent = `${marks.size} file${marks.size > 1 ? 's' : ''} marked for deletion will be sent to the Recycle Bin.`;
+  $('#modal').hidden = false;
+  return new Promise(resolve => {
+    const done = async ok => {
+      $('#modal').hidden = true;
+      $('#modalOk').onclick = $('#modalCancel').onclick = null;
+      modalKey = null;
+      if (ok) {
+        try { await invoke('trash_marks', { dir, names: [...marks] }); marks.clear(); }
+        catch (e) { toast(String(e)); ok = false; }
+      }
+      resolve(ok);
+    };
+    $('#modalOk').onclick = () => done(true);
+    $('#modalCancel').onclick = () => done(false);
+    modalKey = e => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); };
+  });
+}
+let modalKey = null;
+
+win.onCloseRequested(async e => {
+  if (!marks.size) return;
+  e.preventDefault();
+  if (await flushMarks()) await win.destroy();
+});
+
+// ---------- display ----------
+function show(i, newFolder = false) {
+  if (!entries.length) {
+    idx = -1;
+    stage.querySelector('.media')?.remove();
+    media = pending = null;
+    msg.textContent = dir ? 'No images or videos in this folder' : 'Open a file (Ctrl+O) or drop one here';
+    return updateInfo();
+  }
+  idx = Math.min(Math.max(i, 0), entries.length - 1);
+  const e = current(), src = srcOf(e);
+  updateInfo();
+  if (wfPath && wfPath !== fullPath(e)) loadWorkflow();
+  if (media?.dataset.src === src && !newFolder) return;
+  const video = VIDEO.test(e.name);
+  const el = video ? document.createElement('video') : new Image();
+  el.className = 'media';
+  el.draggable = false;
+  el.dataset.src = src;
+  pending = el;
+  el.addEventListener(video ? 'loadedmetadata' : 'load', () => {
+    if (pending !== el) return;
+    pending = null;
+    media?.remove();
+    media = el;
+    natural = video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight];
+    msg.textContent = '';
+    stage.appendChild(el);
+    lock && !fitted && !newFolder ? apply() : fit();
+    if (video) el.play().catch(() => { el.muted = true; el.play(); });
+  });
+  el.addEventListener('error', () => {
+    if (pending !== el) return;
+    pending = null;
+    media?.remove();
+    media = null;
+    msg.textContent = `Cannot display ${e.name}`;
+  });
+  if (video) el.loop = true;
+  el.src = src;
+  preloaded = [idx - 1, idx + 1].map(j => entries[j]).filter(n => n && !VIDEO.test(n.name)).map(n => Object.assign(new Image(), { src: srcOf(n) }));
+}
+
+function updateInfo() {
+  const e = current();
+  $('#name').textContent = e ? e.name : '';
+  $('#pos').textContent = e ? `${idx + 1} / ${entries.length}` : '';
+  $('#markinfo').textContent = marks.size ? `🗑 ${marks.size} marked` : '';
+  stage.classList.toggle('marked', !!e && marks.has(e.name));
+  win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');
+}
+
+function apply() {
+  if (!media) return;
+  media.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  media.classList.toggle('pixel', view.k >= 3);
+}
+function fit() {
+  const W = stage.clientWidth, H = stage.clientHeight, [w, h] = natural;
+  if (!w || !h) return;
+  const k = Math.min(W / w, H / h);
+  view = { k, x: (W - w * k) / 2, y: (H - h * k) / 2 };
+  fitted = true;
+  apply();
+}
+function actualSize() {
+  const [w, h] = natural;
+  view = { k: 1, x: (stage.clientWidth - w) / 2, y: (stage.clientHeight - h) / 2 };
+  fitted = false;
+  apply();
+}
+addEventListener('resize', () => fitted && fit());
+
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!media) return;
+  const r = stage.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.min(64, Math.max(0.02, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.x = mx - (mx - view.x) * k / view.k;
+  view.y = my - (my - view.y) * k / view.k;
+  view.k = k;
+  fitted = false;
+  apply();
+}, { passive: false });
+
+let drag = null;
+stage.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || !media) return;
+  drag = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y };
+  stage.setPointerCapture(e.pointerId);
+  stage.classList.add('panning');
+});
+stage.addEventListener('pointermove', e => {
+  if (!drag) return;
+  view.x = drag.x + e.clientX - drag.sx;
+  view.y = drag.y + e.clientY - drag.sy;
+  fitted = false;
+  apply();
+});
+stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('panning'); });
+stage.addEventListener('dblclick', () => fitted ? actualSize() : fit());
+
+// ---------- workflow ----------
+async function loadWorkflow() {
+  const e = current();
+  wfPath = fullPath(e);
+  const r = await WorkflowReader.extract(new Uint8Array(await invoke('read_file', { path: wfPath })));
+  if (wfPath !== fullPath(current())) return;
+  if (!r) {
+    closeWorkflow();
+    return toast(`No workflow in ${e.name}`);
+  }
+  if (!reader) {
+    reader = WorkflowReader.createView($('#wf'));
+    reader.tools.innerHTML = '<button data-close title="Back to the image (W / Esc)">✕ Close</button>';
+    reader.tools.firstChild.onclick = closeWorkflow;
+  }
+  $('#wf').hidden = false;
+  reader.open(r, e.name);
+}
+function closeWorkflow() {
+  wfPath = null;
+  $('#wf').hidden = true;
+}
+const toggleWorkflow = () => wfPath ? closeWorkflow() : current() && loadWorkflow();
+
+// ---------- input ----------
+async function pickFile() {
+  const p = await invoke('pick_file');
+  if (p) openPath(p);
+}
+
+async function toggleFullscreen() {
+  const fs = !await win.isFullscreen();
+  await win.setFullscreen(fs);
+  document.body.classList.toggle('fs', fs);
+  if (fitted) setTimeout(fit, 50);
+}
+
+addEventListener('keydown', e => {
+  if (modalKey) return modalKey(e);
+  if (e.target.closest?.('input, select, textarea')) return;
+  if (wfPath && reader.handleKey(e)) return;
+  if (e.ctrlKey && e.key === 'o') pickFile();
+  else if (e.key === 'ArrowRight') show(idx + 1);
+  else if (e.key === 'ArrowLeft') show(idx - 1);
+  else if (e.key === 'Home') show(0);
+  else if (e.key === 'End') show(entries.length - 1);
+  else if (e.key === 'Delete') toggleMark();
+  else if (e.key === 'w' || e.key === 'W') toggleWorkflow();
+  else if (e.key === 'Escape' && wfPath) closeWorkflow();
+  else if (e.key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
+  else if (e.key === 'F11') toggleFullscreen();
+  else if (wfPath) return;
+  else if (e.key === '0') fit();
+  else if (e.key === '1') actualSize();
+  else if (e.key === 'l' || e.key === 'L') toggleLock();
+  else if (e.key === ' ' && media?.tagName === 'VIDEO') media.paused ? media.play() : media.pause();
+  else if ((e.key === 'm' || e.key === 'M') && media?.tagName === 'VIDEO') media.muted = !media.muted;
+  else return;
+  e.preventDefault();
+});
+
+function toggleLock() {
+  lock = !lock;
+  $('#lockBtn').classList.toggle('on', lock);
+  toast(lock ? 'Zoom locked' : 'Zoom unlocked');
+}
+$('#lockBtn').onclick = toggleLock;
+$('#wfBtn').onclick = toggleWorkflow;
+$('#sort').onchange = e => { setSort(e.target.value); e.target.blur(); };
+// Keep keyboard shortcuts working after a toolbar click.
+document.querySelectorAll('#bar button').forEach(b => b.addEventListener('click', () => b.blur()));
+
+listen('tauri://drag-drop', e => { if (e.payload.paths?.length) openPath(e.payload.paths[0]); });
+
+(async () => {
+  const p = await invoke('startup_path');
+  p ? openPath(p) : show(0);
+})();

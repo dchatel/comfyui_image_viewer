@@ -1,0 +1,35 @@
+# ComfyUI Image Viewer
+
+Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built with Tauri; the workflow view comes from [comfyui_workflow_reader](https://github.com/dchatel/comfyui_workflow_reader) (git submodule in `src/reader`).
+
+## Features
+
+- Opens maximized on the file you launched it with, and lists every image and video of its folder.
+- The folder is watched: new outputs appear live. When you are on the newest file, the viewer follows new ones.
+- Videos and animations (mp4, webm, mov, animated webp/png, gif) play in a loop.
+- **Del** toggles a deletion mark (red border). Marked files go to the Recycle Bin when you close the viewer or open another folder, after a confirmation. Marks are saved, so a crash does not lose them.
+- **Workflow** shows the ComfyUI workflow embedded in the file.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| ← / → / Home / End | Previous / next / first / last file |
+| Wheel, drag | Zoom at the cursor, pan |
+| Double-click, `0`, `1` | Toggle fit / 100 %, fit, 100 % |
+| `L` | Lock zoom and position when changing file |
+| Del | Toggle the deletion mark |
+| `W` | Show / hide the workflow (←/→ keep working and update it) |
+| Space, `M` | Play/pause, mute (videos) |
+| F11 | Fullscreen |
+| Ctrl+O | Open a file (or drop one on the window) |
+
+## Build
+
+```bash
+git clone --recursive https://github.com/dchatel/comfyui_image_viewer.git
+npm install
+npx tauri build
+```
+
+The installer registers the viewer for images and videos; choose it as the default app in Windows settings.

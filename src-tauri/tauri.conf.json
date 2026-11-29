@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ComfyUI Image Viewer",
+  "version": "0.1.0",
+  "identifier": "com.dchatel.comfyui-image-viewer",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ComfyUI Image Viewer",
+        "width": 1280,
+        "height": 800,
+        "maximized": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": { "enable": true, "scope": ["**"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "fileAssociations": [
+      { "ext": ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"], "name": "Image", "role": "Viewer" },
+      { "ext": ["mp4", "webm", "mov"], "name": "Video", "role": "Viewer" }
+    ]
+  }
+}
