@@ -9,12 +9,17 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 const MEDIA: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "mp4", "webm", "mov"];
 
 // Watcher of the folder currently shown; replaced on each open_path.
 #[derive(Default)]
 struct DirWatcher(Mutex<Option<RecommendedWatcher>>);
+
+// Update found by check_update, installed on request.
+#[derive(Default)]
+struct PendingUpdate(Mutex<Option<Update>>);
 
 #[derive(Serialize)]
 struct Entry {
@@ -134,10 +139,28 @@ async fn pick_file(app: AppHandle) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+// Returns the version of a newer release, if any (latest.json of the GitHub releases, signature-checked).
+#[tauri::command]
+async fn check_update(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Option<String>, String> {
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let version = update.as_ref().map(|u| u.version.clone());
+    *pending.0.lock().unwrap() = update;
+    Ok(version)
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<(), String> {
+    let update = pending.0.lock().unwrap().take().ok_or("No update available")?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DirWatcher::default())
+        .manage(PendingUpdate::default())
         // thumb://localhost/<url-encoded path> (http://thumb.localhost/... on Windows)
         .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, request, responder| {
             let path = thumbs::percent_decode(request.uri().path().trim_start_matches('/'));
@@ -153,7 +176,7 @@ pub fn run() {
                 responder.respond(response.unwrap());
             });
         })
-        .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, trash_marks, read_file, startup_path, pick_file])
+        .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, trash_marks, read_file, startup_path, pick_file, check_update, install_update])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

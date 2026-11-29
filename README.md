@@ -32,11 +32,11 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 
 ## Download
 
-Installers are on the [Releases](https://github.com/dchatel/comfyui_image_viewer/releases) page.
+Installers are on the [Releases](https://github.com/dchatel/comfyui_image_viewer/releases) page. Once installed, the viewer checks for a new release at startup and shows an **Update** button in the title bar.
 
 ## Release
 
-Push a version tag; GitHub Actions builds the installer and publishes the release, using the tag as the version:
+Push a version tag; GitHub Actions builds and signs the installer and publishes the release, using the tag as the version. Updates are signed with the key in the `TAURI_SIGNING_PRIVATE_KEY` repository secret (a local `npx tauri build` needs that variable too).
 
 ```bash
 git tag v0.2.0

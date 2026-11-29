@@ -562,6 +562,24 @@ document.querySelectorAll('#bar button').forEach(b => b.addEventListener('click'
 
 listen('tauri://drag-drop', e => { if (e.payload.paths?.length) openPath(e.payload.paths[0]); });
 
+// ---------- updates ----------
+// Checked once at startup; failures (offline, no release yet) stay silent.
+invoke('check_update').then(version => {
+  if (!version) return;
+  $('#updateBtn').textContent = `Update to v${version}`;
+  $('#updateBtn').hidden = false;
+}).catch(() => {});
+$('#updateBtn').onclick = async () => {
+  if (!await flushMarks()) return;
+  $('#updateBtn').disabled = true;
+  $('#updateBtn').textContent = 'Downloading update…';
+  try { await invoke('install_update'); }
+  catch (e) {
+    toast(String(e));
+    $('#updateBtn').hidden = true;
+  }
+};
+
 (async () => {
   const p = await invoke('startup_path');
   p ? openPath(p) : show(panes[0], 0);

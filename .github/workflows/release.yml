@@ -37,9 +37,12 @@ jobs:
 
       - run: npm ci
 
+      # Signs the update and uploads latest.json, which the app's updater reads.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ComfyUI Image Viewer ${{ github.ref_name }}

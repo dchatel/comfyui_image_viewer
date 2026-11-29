@@ -27,10 +27,17 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "fileAssociations": [
       { "ext": ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"], "name": "Image", "role": "Viewer" },
       { "ext": ["mp4", "webm", "mov"], "name": "Video", "role": "Viewer" }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5Mzc0Q0Q5QTIxQzRCMzYKUldRMlN4eWkyVXczZWJDUU1rbnJiM2J6OG8vc1cxVDBwRnkwbXpRdWZNN201WWE4UTllOFJpSEkK",
+      "endpoints": ["https://github.com/dchatel/comfyui_image_viewer/releases/latest/download/latest.json"]
+    }
   }
 }

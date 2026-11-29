@@ -12,6 +12,8 @@ button.on { background:#2d4a73; border-color:#6aa8ff; }
 #pos { color:#999; white-space:nowrap; }
 #markinfo { color:#ff6b6b; white-space:nowrap; }
 .spacer { flex:1; }
+#updateBtn { background:#2e5b34; border-color:#4caf50; }
+#updateBtn[hidden] { display:none; }
 #stages { position:fixed; top:34px; left:0; right:0; bottom:0; display:flex; gap:2px; background:#000; }
 .pane { position:relative; flex:1; min-width:0; overflow:hidden; cursor:grab; user-select:none; background:#111; }
 .pane[hidden] { display:none; }
