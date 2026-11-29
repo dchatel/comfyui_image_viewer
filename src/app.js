@@ -167,36 +167,41 @@ function updateInfo() {
   win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');
 }
 
+// Smallest zoom: the whole image on screen, never upscaled.
+const minK = () => Math.min(stage.clientWidth / natural[0], stage.clientHeight / natural[1], 1);
+
+// Keeps the image covering the screen on axes where it is larger, centered where it is smaller.
 function apply() {
   if (!media) return;
+  const W = stage.clientWidth, H = stage.clientHeight, [w, h] = natural;
+  view.k = Math.max(view.k, minK());
+  const axis = (pos, size, screen) => size <= screen ? (screen - size) / 2 : Math.min(0, Math.max(screen - size, pos));
+  view.x = axis(view.x, w * view.k, W);
+  view.y = axis(view.y, h * view.k, H);
+  fitted = view.k <= minK() + 1e-9;
   media.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
   media.classList.toggle('pixel', view.k >= 3);
 }
 function fit() {
-  const W = stage.clientWidth, H = stage.clientHeight, [w, h] = natural;
-  if (!w || !h) return;
-  const k = Math.min(W / w, H / h);
-  view = { k, x: (W - w * k) / 2, y: (H - h * k) / 2 };
-  fitted = true;
+  if (!natural[0] || !natural[1]) return;
+  view.k = 0;
   apply();
 }
 function actualSize() {
   const [w, h] = natural;
   view = { k: 1, x: (stage.clientWidth - w) / 2, y: (stage.clientHeight - h) / 2 };
-  fitted = false;
   apply();
 }
-addEventListener('resize', () => fitted && fit());
+addEventListener('resize', () => fitted ? fit() : apply());
 
 stage.addEventListener('wheel', e => {
   e.preventDefault();
   if (!media) return;
   const r = stage.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const k = Math.min(64, Math.max(0.02, view.k * Math.exp(-e.deltaY * 0.0015)));
+  const k = Math.min(64, Math.max(minK(), view.k * Math.exp(-e.deltaY * 0.0015)));
   view.x = mx - (mx - view.x) * k / view.k;
   view.y = my - (my - view.y) * k / view.k;
   view.k = k;
-  fitted = false;
   apply();
 }, { passive: false });
 
@@ -211,7 +216,6 @@ stage.addEventListener('pointermove', e => {
   if (!drag) return;
   view.x = drag.x + e.clientX - drag.sx;
   view.y = drag.y + e.clientY - drag.sy;
-  fitted = false;
   apply();
 });
 stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('panning'); });
@@ -227,17 +231,15 @@ async function loadWorkflow() {
     closeWorkflow();
     return toast(`No workflow in ${e.name}`);
   }
-  if (!reader) {
-    reader = WorkflowReader.createView($('#wf'));
-    reader.tools.innerHTML = '<button data-close title="Back to the image (W / Esc)">✕ Close</button>';
-    reader.tools.firstChild.onclick = closeWorkflow;
-  }
+  reader ??= WorkflowReader.createView($('#wf'));
   $('#wf').hidden = false;
+  $('#wfBtn').classList.add('on');
   reader.open(r, e.name);
 }
 function closeWorkflow() {
   wfPath = null;
   $('#wf').hidden = true;
+  $('#wfBtn').classList.remove('on');
 }
 const toggleWorkflow = () => wfPath ? closeWorkflow() : current() && loadWorkflow();
 
@@ -284,6 +286,16 @@ function toggleLock() {
   toast(lock ? 'Zoom locked' : 'Zoom unlocked');
 }
 $('#lockBtn').onclick = toggleLock;
+$('#minBtn').onclick = () => win.minimize();
+$('#maxBtn').onclick = () => win.toggleMaximize();
+$('#closeBtn').onclick = () => win.close();
+const syncMaxButton = async () => {
+  const max = await win.isMaximized();
+  $('#maxBtn').innerHTML = max ? '&#xE923;' : '&#xE922;';
+  $('#maxBtn').title = max ? 'Restore' : 'Maximize';
+};
+win.onResized(syncMaxButton);
+syncMaxButton();
 $('#wfBtn').onclick = toggleWorkflow;
 $('#sort').onchange = e => { setSort(e.target.value); e.target.blur(); };
 // Keep keyboard shortcuts working after a toolbar click.

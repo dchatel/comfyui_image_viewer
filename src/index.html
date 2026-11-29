@@ -7,11 +7,12 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="bar">
-  <span id="name"></span>
-  <span id="pos"></span>
-  <span id="markinfo"></span>
-  <span class="spacer"></span>
+<div id="bar" data-tauri-drag-region>
+  <img id="appicon" src="icon.png" alt="" data-tauri-drag-region>
+  <span id="name" data-tauri-drag-region></span>
+  <span id="pos" data-tauri-drag-region></span>
+  <span id="markinfo" data-tauri-drag-region></span>
+  <span class="spacer" data-tauri-drag-region></span>
   <select id="sort" title="Sort order">
     <option value="date-desc">Newest first</option>
     <option value="date-asc">Oldest first</option>
@@ -19,7 +20,12 @@
     <option value="name-asc">Name A→Z</option>
   </select>
   <button id="lockBtn" title="Keep zoom and position when changing image (L)">Lock zoom</button>
-  <button id="wfBtn" title="Show the embedded workflow (W)">Workflow</button>
+  <button id="wfBtn" title="Show / hide the embedded workflow (W)">Workflow</button>
+  <span class="winctl">
+    <button id="minBtn" title="Minimize">&#xE921;</button>
+    <button id="maxBtn" title="Maximize">&#xE922;</button>
+    <button id="closeBtn" title="Close">&#xE8BB;</button>
+  </span>
 </div>
 <div id="stage"><div id="msg"></div></div>
 <div id="wf" hidden></div>
