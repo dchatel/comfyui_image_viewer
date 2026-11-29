@@ -2,7 +2,6 @@ const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = s => document.querySelector(s);
-const stage = $('#stage'), msg = $('#msg');
 const VIDEO = /\.(mp4|webm|mov)$/i;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a.name, b.name);
@@ -14,12 +13,11 @@ const SORTS = {
 };
 
 // `all` is the sorted folder listing; `entries` is what the filter keeps, and what navigation and the strip walk.
-let dir = null, sep = '\\', all = [], entries = [], idx = -1, marks = new Set();
-let sort = 'date-desc', filter = 'all', lock = false;
+// Both panes share the folder, the filter and the marks; each pane has its own file and zoom.
+let dir = null, sep = '\\', all = [], entries = [], marks = new Set();
+let sort = 'date-desc', filter = 'all', lock = false, dual = false, sync = false;
 const FILTERS = { all: () => true, kept: e => !marks.has(e.name), marked: e => marks.has(e.name) };
 const EMPTY = { all: 'No images or videos in this folder', kept: 'Every file is marked for deletion', marked: 'No file marked for deletion' };
-let media = null, pending = null, natural = [0, 0], preloaded = [];
-let view = { k: 1, x: 0, y: 0 }, fitted = true;
 let reader = null, wfPath = null;
 
 try { sort = localStorage.getItem('sort') || sort; } catch {}
@@ -27,7 +25,7 @@ $('#sort').value = sort;
 
 const fullPath = e => dir + sep + e.name;
 const srcOf = e => convertFileSrc(fullPath(e)) + '?v=' + e.mtime;
-const current = () => entries[idx];
+const findName = name => entries.findIndex(e => e.name === name);
 
 let toastTimer;
 function toast(text) {
@@ -36,6 +34,170 @@ function toast(text) {
   t.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('on'), 1600);
+}
+
+// ---------- panes ----------
+function createPane(el, letter) {
+  const p = { el, letter, msg: el.querySelector('.msg'), label: el.querySelector('.label'),
+    idx: -1, last: null, media: null, pending: null, natural: [0, 0], view: { k: 1, x: 0, y: 0 }, fitted: true, preloaded: [] };
+
+  el.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (!p.media) return;
+    const r = el.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = p.view;
+    const k = Math.min(64, Math.max(minK(p), v.k * Math.exp(-e.deltaY * 0.0015)));
+    v.x = mx - (mx - v.x) * k / v.k;
+    v.y = my - (my - v.y) * k / v.k;
+    v.k = k;
+    apply(p);
+  }, { passive: false });
+
+  let drag = null;
+  el.addEventListener('pointerdown', e => {
+    setActive(p);
+    if (e.button !== 0 || !p.media) return;
+    drag = { sx: e.clientX, sy: e.clientY, x: p.view.x, y: p.view.y };
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('panning');
+  });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    p.view.x = drag.x + e.clientX - drag.sx;
+    p.view.y = drag.y + e.clientY - drag.sy;
+    apply(p);
+  });
+  el.addEventListener('pointerup', () => { drag = null; el.classList.remove('panning'); });
+  el.addEventListener('dblclick', () => p.fitted ? actualSize(p) : fit(p));
+  return p;
+}
+
+const panes = [createPane($('#paneA'), 'A'), createPane($('#paneB'), 'B')];
+let active = panes[0];
+const other = p => p === panes[0] ? panes[1] : panes[0];
+const current = (p = active) => entries[p.idx];
+const shownPanes = () => dual ? panes : [panes[0]];
+
+function setActive(p) {
+  if (p === active) return;
+  active = p;
+  updateInfo();
+  if (wfPath) loadWorkflow();
+}
+
+function show(p, i, newFolder = false) {
+  if (!entries.length) {
+    p.idx = -1;
+    p.media?.remove();
+    p.media = p.pending = null;
+    p.msg.textContent = dir ? EMPTY[filter] : 'Open a file (Ctrl+O) or drop one here';
+    return updateInfo();
+  }
+  p.idx = Math.min(Math.max(i, 0), entries.length - 1);
+  const e = current(p), src = srcOf(e);
+  p.last = e.name;
+  updateInfo();
+  if (p === active && wfPath && wfPath !== fullPath(e)) loadWorkflow();
+  if (p.media?.dataset.src === src && !newFolder) return;
+  const video = VIDEO.test(e.name);
+  const el = video ? document.createElement('video') : new Image();
+  el.className = 'media';
+  el.draggable = false;
+  el.dataset.src = src;
+  p.pending = el;
+  el.addEventListener(video ? 'loadedmetadata' : 'load', () => {
+    if (p.pending !== el) return;
+    p.pending = null;
+    p.media?.remove();
+    p.media = el;
+    p.natural = video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight];
+    p.msg.textContent = '';
+    p.el.appendChild(el);
+    const o = other(p);
+    if (sync && dual && o.media) syncTo(o, p);
+    else if (lock && !p.fitted && !newFolder) apply(p, false);
+    else fit(p, false);
+    if (video) el.play().catch(() => { el.muted = true; el.play(); });
+  });
+  el.addEventListener('error', () => {
+    if (p.pending !== el) return;
+    p.pending = null;
+    p.media?.remove();
+    p.media = null;
+    p.msg.textContent = `Cannot display ${e.name}`;
+  });
+  if (video) el.loop = true;
+  el.src = src;
+  p.preloaded = [p.idx - 1, p.idx + 1].map(j => entries[j]).filter(n => n && !VIDEO.test(n.name)).map(n => Object.assign(new Image(), { src: srcOf(n) }));
+}
+
+// Smallest zoom: the whole image in the pane, never upscaled.
+const minK = p => Math.min(p.el.clientWidth / p.natural[0], p.el.clientHeight / p.natural[1], 1);
+
+// Keeps the image covering the pane on axes where it is larger, centered where it is smaller.
+// With sync on, the other pane follows.
+function apply(p, propagate = true) {
+  if (!p.media) return;
+  const W = p.el.clientWidth, H = p.el.clientHeight, [w, h] = p.natural, v = p.view;
+  v.k = Math.max(v.k, minK(p));
+  const axis = (pos, size, screen) => size <= screen ? (screen - size) / 2 : Math.min(0, Math.max(screen - size, pos));
+  v.x = axis(v.x, w * v.k, W);
+  v.y = axis(v.y, h * v.k, H);
+  p.fitted = v.k <= minK(p) + 1e-9;
+  p.media.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
+  p.media.classList.toggle('pixel', v.k >= 3);
+  if (propagate && sync && dual) syncTo(p, other(p));
+}
+function fit(p, propagate = true) {
+  if (!p.natural[0] || !p.natural[1]) return;
+  p.view.k = 0;
+  apply(p, propagate);
+}
+function actualSize(p) {
+  const [w, h] = p.natural;
+  p.view = { k: 1, x: (p.el.clientWidth - w) / 2, y: (p.el.clientHeight - h) / 2 };
+  apply(p);
+}
+
+// Copies the view of `src` to `dst`: same displayed width and same point at the pane center,
+// so two images of different sizes (an upscale and its source) still line up.
+function syncTo(src, dst) {
+  if (!src.media || !dst.media) return;
+  const s = src.view, [sw, sh] = src.natural, [dw, dh] = dst.natural;
+  const fx = (src.el.clientWidth / 2 - s.x) / (s.k * sw), fy = (src.el.clientHeight / 2 - s.y) / (s.k * sh);
+  const k = s.k * sw / dw;
+  dst.view = { k, x: dst.el.clientWidth / 2 - fx * k * dw, y: dst.el.clientHeight / 2 - fy * k * dh };
+  apply(dst, false);
+}
+
+function relayout() {
+  for (const p of shownPanes()) p.fitted ? fit(p, false) : apply(p, false);
+  const t = document.querySelector('.thumb.cur');
+  if (stripOn && t) { stripJump = true; centerThumb(t); }
+}
+addEventListener('resize', relayout);
+
+function toggleDual() {
+  dual = !dual;
+  document.body.classList.toggle('dual', dual);
+  panes[1].el.hidden = !dual;
+  $('#dualBtn').classList.toggle('on', dual);
+  if (dual) show(panes[1], panes[0].idx, true);
+  else {
+    if (active === panes[1]) show(panes[0], panes[1].idx);
+    setActive(panes[0]);
+    panes[1].media?.remove();
+    panes[1].media = panes[1].pending = null;
+    panes[1].idx = -1;
+  }
+  relayout();
+  updateInfo();
+}
+
+function toggleSync() {
+  sync = !sync;
+  $('#syncBtn').classList.toggle('on', sync);
+  if (sync && dual) syncTo(active, other(active));
+  toast(sync ? 'Zoom and position synchronized' : 'Zoom and position independent');
 }
 
 // ---------- folder ----------
@@ -48,38 +210,55 @@ async function openPath(path) {
   sep = dir.includes('\\') ? '\\' : '/';
   marks = new Set(f.marks);
   all = f.entries.sort(SORTS[sort]);
-  setFilter('all', false);
-  const i = f.file ? entries.findIndex(e => e.name === f.file) : 0;
-  show(Math.max(0, i), true);
+  filter = 'all';
+  syncFilterButtons();
+  entries = all.slice();
+  renderStrip();
+  const i = f.file ? Math.max(0, findName(f.file)) : 0;
+  for (const p of shownPanes()) show(p, i, true);
 }
 
-function applyFilter() {
+// Re-filters and keeps each pane on its file; a pane whose file left the list shows the one taking its place.
+// p.last remembers the file across a filter that left the pane empty.
+function refilter() {
+  const names = panes.map(p => current(p)?.name ?? p.last);
   entries = all.filter(FILTERS[filter]);
   renderStrip();
-}
-function setFilter(f, keep = true) {
-  filter = f;
-  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === f));
-  const cur = current();
-  applyFilter();
-  if (keep) show(Math.max(0, entries.indexOf(cur)));
+  for (const p of shownPanes()) {
+    const k = findName(names[panes.indexOf(p)]);
+    show(p, k >= 0 ? k : Math.min(p.idx, entries.length - 1));
+  }
 }
 
-// Re-list after a change on disk. Staying on the newest file follows new outputs as they arrive.
+function syncFilterButtons() {
+  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === filter));
+}
+function setFilter(f) {
+  filter = f;
+  syncFilterButtons();
+  refilter();
+}
+
+// Re-list after a change on disk. A pane on the newest file follows new outputs as they arrive.
 async function refresh() {
   if (!dir) return;
   const list = await invoke('list_dir', { dir });
-  const cur = current();
-  const newest = cur && entries.every(e => e.mtime <= cur.mtime);
+  const state = shownPanes().map(p => {
+    const cur = current(p);
+    return [p, cur?.name, !!cur && entries.every(e => e.mtime <= cur.mtime)];
+  });
   all = list.sort(SORTS[sort]);
   const names = new Set(all.map(e => e.name));
   const before = marks.size;
   marks = new Set([...marks].filter(n => names.has(n)));
   if (marks.size !== before) saveMarks();
-  applyFilter();
-  let i = cur ? entries.findIndex(e => e.name === cur.name) : 0;
-  if (newest && entries.length) i = entries.reduce((b, e, j) => e.mtime > entries[b].mtime ? j : b, 0);
-  show(i < 0 ? Math.min(idx, entries.length - 1) : i);
+  entries = all.filter(FILTERS[filter]);
+  renderStrip();
+  for (const [p, name, newest] of state) {
+    let i = findName(name);
+    if (newest && entries.length) i = entries.reduce((b, e, j) => e.mtime > entries[b].mtime ? j : b, 0);
+    show(p, i < 0 ? Math.min(p.idx, entries.length - 1) : i);
+  }
 }
 let refreshTimer;
 listen('dir-changed', () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 300); });
@@ -87,10 +266,8 @@ listen('dir-changed', () => { clearTimeout(refreshTimer); refreshTimer = setTime
 function setSort(s) {
   sort = s;
   try { localStorage.setItem('sort', s); } catch {}
-  const cur = current();
   all.sort(SORTS[sort]);
-  applyFilter();
-  if (cur) show(entries.indexOf(cur));
+  refilter();
 }
 
 // ---------- marks ----------
@@ -101,14 +278,9 @@ function toggleMark() {
   if (!e) return;
   marks.has(e.name) ? marks.delete(e.name) : marks.add(e.name);
   saveMarks();
-  if (filter === 'all') {
-    thumbEls.get(e.name)?.classList.toggle('marked', marks.has(e.name));
-    return updateInfo();
-  }
-  // The file leaves the filtered list: show the one that takes its place.
-  const i = idx;
-  applyFilter();
-  show(Math.min(i, entries.length - 1));
+  if (filter !== 'all') return refilter();
+  thumbEls.get(e.name)?.classList.toggle('marked', marks.has(e.name));
+  updateInfo();
 }
 
 // Ask before sending marked files to the Recycle Bin; false when the user cancels.
@@ -140,67 +312,41 @@ win.onCloseRequested(async e => {
   if (await flushMarks()) await win.destroy();
 });
 
-// ---------- display ----------
-function show(i, newFolder = false) {
-  if (!entries.length) {
-    idx = -1;
-    stage.querySelector('.media')?.remove();
-    media = pending = null;
-    msg.textContent = dir ? EMPTY[filter] : 'Open a file (Ctrl+O) or drop one here';
-    return updateInfo();
-  }
-  idx = Math.min(Math.max(i, 0), entries.length - 1);
-  const e = current(), src = srcOf(e);
-  updateInfo();
-  if (wfPath && wfPath !== fullPath(e)) loadWorkflow();
-  if (media?.dataset.src === src && !newFolder) return;
-  const video = VIDEO.test(e.name);
-  const el = video ? document.createElement('video') : new Image();
-  el.className = 'media';
-  el.draggable = false;
-  el.dataset.src = src;
-  pending = el;
-  el.addEventListener(video ? 'loadedmetadata' : 'load', () => {
-    if (pending !== el) return;
-    pending = null;
-    media?.remove();
-    media = el;
-    natural = video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight];
-    msg.textContent = '';
-    stage.appendChild(el);
-    lock && !fitted && !newFolder ? apply() : fit();
-    if (video) el.play().catch(() => { el.muted = true; el.play(); });
-  });
-  el.addEventListener('error', () => {
-    if (pending !== el) return;
-    pending = null;
-    media?.remove();
-    media = null;
-    msg.textContent = `Cannot display ${e.name}`;
-  });
-  if (video) el.loop = true;
-  el.src = src;
-  preloaded = [idx - 1, idx + 1].map(j => entries[j]).filter(n => n && !VIDEO.test(n.name)).map(n => Object.assign(new Image(), { src: srcOf(n) }));
-}
-
+// ---------- info ----------
+let markedThumbs = [];
 function updateInfo() {
   const e = current();
   $('#name').textContent = e ? e.name : '';
-  $('#pos').textContent = e ? `${idx + 1} / ${entries.length}` : '';
+  $('#pos').textContent = e ? `${active.idx + 1} / ${entries.length}` : '';
   $('#markinfo').textContent = marks.size ? `🗑 ${marks.size} marked` : '';
-  stage.classList.toggle('marked', !!e && marks.has(e.name));
   win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');
+  for (const p of panes) {
+    const pe = current(p);
+    p.el.classList.toggle('marked', !!pe && marks.has(pe.name));
+    p.el.classList.toggle('active', p === active);
+    p.label.textContent = pe ? `${p.letter} · ${pe.name}` : p.letter;
+  }
   const counts = { all: all.length, kept: all.length - marks.size, marked: marks.size };
   document.querySelectorAll('#filters button').forEach(b => b.querySelector('b').textContent = counts[b.dataset.filter]);
-  document.querySelector('.thumb.cur')?.classList.remove('cur');
+
+  // Strip: the active pane's thumbnail is outlined; in dual view each pane's thumbnail gets its letter.
+  for (const t of markedThumbs) { t.classList.remove('cur'); delete t.dataset.ab; }
+  markedThumbs = [];
+  for (const p of shownPanes()) {
+    const pe = current(p), t = pe && thumbEls.get(pe.name);
+    if (!t) continue;
+    if (dual) t.dataset.ab = (t.dataset.ab || '') + p.letter;
+    if (p === active) t.classList.add('cur');
+    markedThumbs.push(t);
+  }
   const t = e && thumbEls.get(e.name);
-  t?.classList.add('cur');
   if (stripOn && t) centerThumb(t);
 }
 
 // ---------- thumbnail strip ----------
 // stripJump: the next centering is instant (opening, filter or strip toggle); arrow navigation glides.
 let stripOn = false, thumbEls = new Map(), stripJump = true;
+try { stripOn = localStorage.getItem('strip') === '1'; } catch {}
 
 function centerThumb(t) {
   const thumbs = $('#thumbs');
@@ -209,11 +355,11 @@ function centerThumb(t) {
   thumbs.scrollTo({ left: x - thumbs.clientWidth / 2, behavior: stripJump ? 'instant' : 'smooth' });
   stripJump = false;
 }
-try { stripOn = localStorage.getItem('strip') === '1'; } catch {}
 
 // Rebuilds the strip in `entries` order, reusing the elements of files that did not change.
 function renderStrip() {
   stripJump = true;
+  markedThumbs = [];
   const old = thumbEls;
   thumbEls = new Map();
   const frag = document.createDocumentFragment();
@@ -233,6 +379,8 @@ function renderStrip() {
       t.appendChild(img);
       if (VIDEO.test(e.name)) t.insertAdjacentHTML('beforeend', '<span class="ext">▶</span>');
     }
+    t.classList.remove('cur');
+    delete t.dataset.ab;
     t.classList.toggle('marked', marks.has(e.name));
     thumbEls.set(e.name, t);
     frag.appendChild(t);
@@ -245,9 +393,17 @@ function toggleStrip() {
   try { localStorage.setItem('strip', stripOn ? '1' : '0'); } catch {}
   document.body.classList.toggle('strip', stripOn);
   $('#stripBtn').classList.toggle('on', stripOn);
-  fitted ? fit() : apply();
+  relayout();
   stripJump = true;
   updateInfo();
+}
+
+// Click: show in the active pane. Ctrl+click: show in the other pane (opening dual view).
+function pickThumb(t, ctrl) {
+  const i = findName(t.dataset.name);
+  if (!ctrl) return show(active, i);
+  if (!dual) toggleDual();
+  show(other(active), i);
 }
 
 // The strip scrolls by dragging (with inertia) or the wheel. A drag never counts as a click on a thumbnail,
@@ -299,7 +455,7 @@ $('#thumbs').addEventListener('pointerup', e => {
     return;
   }
   const t = e.target.closest('.thumb');
-  if (t) show(entries.findIndex(n => n.name === t.dataset.name));
+  if (t) pickThumb(t, e.ctrlKey);
 });
 $('#thumbs').addEventListener('wheel', e => {
   e.preventDefault();
@@ -312,64 +468,6 @@ $('#filters').addEventListener('click', e => {
 });
 document.body.classList.toggle('strip', stripOn);
 $('#stripBtn').classList.toggle('on', stripOn);
-
-// Smallest zoom: the whole image on screen, never upscaled.
-const minK = () => Math.min(stage.clientWidth / natural[0], stage.clientHeight / natural[1], 1);
-
-// Keeps the image covering the screen on axes where it is larger, centered where it is smaller.
-function apply() {
-  if (!media) return;
-  const W = stage.clientWidth, H = stage.clientHeight, [w, h] = natural;
-  view.k = Math.max(view.k, minK());
-  const axis = (pos, size, screen) => size <= screen ? (screen - size) / 2 : Math.min(0, Math.max(screen - size, pos));
-  view.x = axis(view.x, w * view.k, W);
-  view.y = axis(view.y, h * view.k, H);
-  fitted = view.k <= minK() + 1e-9;
-  media.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
-  media.classList.toggle('pixel', view.k >= 3);
-}
-function fit() {
-  if (!natural[0] || !natural[1]) return;
-  view.k = 0;
-  apply();
-}
-function actualSize() {
-  const [w, h] = natural;
-  view = { k: 1, x: (stage.clientWidth - w) / 2, y: (stage.clientHeight - h) / 2 };
-  apply();
-}
-addEventListener('resize', () => {
-  fitted ? fit() : apply();
-  const t = document.querySelector('.thumb.cur');
-  if (stripOn && t) { stripJump = true; centerThumb(t); }
-});
-
-stage.addEventListener('wheel', e => {
-  e.preventDefault();
-  if (!media) return;
-  const r = stage.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const k = Math.min(64, Math.max(minK(), view.k * Math.exp(-e.deltaY * 0.0015)));
-  view.x = mx - (mx - view.x) * k / view.k;
-  view.y = my - (my - view.y) * k / view.k;
-  view.k = k;
-  apply();
-}, { passive: false });
-
-let drag = null;
-stage.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || !media) return;
-  drag = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y };
-  stage.setPointerCapture(e.pointerId);
-  stage.classList.add('panning');
-});
-stage.addEventListener('pointermove', e => {
-  if (!drag) return;
-  view.x = drag.x + e.clientX - drag.sx;
-  view.y = drag.y + e.clientY - drag.sy;
-  apply();
-});
-stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('panning'); });
-stage.addEventListener('dblclick', () => fitted ? actualSize() : fit());
 
 // ---------- workflow ----------
 async function loadWorkflow() {
@@ -403,42 +501,49 @@ async function toggleFullscreen() {
   const fs = !await win.isFullscreen();
   await win.setFullscreen(fs);
   document.body.classList.toggle('fs', fs);
-  if (fitted) setTimeout(fit, 50);
+  setTimeout(relayout, 50);
 }
-
-addEventListener('keydown', e => {
-  if (modalKey) return modalKey(e);
-  if (e.target.closest?.('input, select, textarea')) return;
-  if (wfPath && reader.handleKey(e)) return;
-  if (e.ctrlKey && e.key === 'o') pickFile();
-  else if (e.key === 'ArrowRight') show(idx + 1);
-  else if (e.key === 'ArrowLeft') show(idx - 1);
-  else if (e.key === 'PageDown') show(idx + 10);
-  else if (e.key === 'PageUp') show(idx - 10);
-  else if (e.key === 'Home') show(0);
-  else if (e.key === 'End') show(entries.length - 1);
-  else if (e.key === 'Delete') toggleMark();
-  else if (e.key === 'w' || e.key === 'W') toggleWorkflow();
-  else if (e.key === 't' || e.key === 'T') toggleStrip();
-  else if (e.key === 'Escape' && wfPath) closeWorkflow();
-  else if (e.key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
-  else if (e.key === 'F11') toggleFullscreen();
-  else if (wfPath) return;
-  else if (e.key === '0') fit();
-  else if (e.key === '1') actualSize();
-  else if (e.key === 'l' || e.key === 'L') toggleLock();
-  else if (e.key === ' ' && media?.tagName === 'VIDEO') media.paused ? media.play() : media.pause();
-  else if ((e.key === 'm' || e.key === 'M') && media?.tagName === 'VIDEO') media.muted = !media.muted;
-  else return;
-  e.preventDefault();
-});
 
 function toggleLock() {
   lock = !lock;
   $('#lockBtn').classList.toggle('on', lock);
   toast(lock ? 'Zoom locked' : 'Zoom unlocked');
 }
+
+addEventListener('keydown', e => {
+  if (modalKey) return modalKey(e);
+  if (e.target.closest?.('input, select, textarea')) return;
+  if (wfPath && reader.handleKey(e)) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key, media = active.media;
+  if (e.ctrlKey && key === 'o') pickFile();
+  else if (key === 'ArrowRight') show(active, active.idx + 1);
+  else if (key === 'ArrowLeft') show(active, active.idx - 1);
+  else if (key === 'PageDown') show(active, active.idx + 10);
+  else if (key === 'PageUp') show(active, active.idx - 10);
+  else if (key === 'Home') show(active, 0);
+  else if (key === 'End') show(active, entries.length - 1);
+  else if (key === 'Tab' && dual) setActive(other(active));
+  else if (key === 'Delete') toggleMark();
+  else if (key === 'w') toggleWorkflow();
+  else if (key === 't') toggleStrip();
+  else if (key === 'd') toggleDual();
+  else if (key === 's') toggleSync();
+  else if (key === 'Escape' && wfPath) closeWorkflow();
+  else if (key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
+  else if (key === 'F11') toggleFullscreen();
+  else if (wfPath) return;
+  else if (key === '0') fit(active);
+  else if (key === '1') actualSize(active);
+  else if (key === 'l') toggleLock();
+  else if (key === ' ' && media?.tagName === 'VIDEO') media.paused ? media.play() : media.pause();
+  else if (key === 'm' && media?.tagName === 'VIDEO') media.muted = !media.muted;
+  else return;
+  e.preventDefault();
+});
+
 $('#lockBtn').onclick = toggleLock;
+$('#dualBtn').onclick = toggleDual;
+$('#syncBtn').onclick = toggleSync;
 $('#minBtn').onclick = () => win.minimize();
 $('#maxBtn').onclick = () => win.toggleMaximize();
 $('#closeBtn').onclick = () => win.close();
@@ -459,5 +564,5 @@ listen('tauri://drag-drop', e => { if (e.payload.paths?.length) openPath(e.paylo
 
 (async () => {
   const p = await invoke('startup_path');
-  p ? openPath(p) : show(0);
+  p ? openPath(p) : show(panes[0], 0);
 })();

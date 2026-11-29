@@ -19,7 +19,9 @@
     <option value="name-desc">Name Z→A</option>
     <option value="name-asc">Name A→Z</option>
   </select>
-  <button id="stripBtn" title="Show / hide thumbnails (T)">Thumbnails</button>
+  <button id="dualBtn" title="Dual view (D) — Tab switches the active pane, Ctrl+click a thumbnail to show it in the other pane">Dual</button>
+  <button id="syncBtn" title="Synchronize zoom and position between panes (S)">Sync</button>
+  <button id="stripBtn"title="Show / hide thumbnails (T)">Thumbnails</button>
   <button id="lockBtn"title="Keep zoom and position when changing image (L)">Lock zoom</button>
   <button id="wfBtn" title="Show / hide the embedded workflow (W)">Workflow</button>
   <span class="winctl">
@@ -28,7 +30,10 @@
     <button id="closeBtn" title="Close">&#xE8BB;</button>
   </span>
 </div>
-<div id="stage"><div id="msg"></div></div>
+<div id="stages">
+  <div class="pane" id="paneA"><div class="msg"></div><div class="label"></div></div>
+  <div class="pane" id="paneB" hidden><div class="msg"></div><div class="label"></div></div>
+</div>
 <div id="strip">
   <div id="filters">
     <button data-filter="all" title="All files">All <b></b></button>
