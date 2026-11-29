@@ -19,7 +19,8 @@
     <option value="name-desc">Name Z→A</option>
     <option value="name-asc">Name A→Z</option>
   </select>
-  <button id="lockBtn" title="Keep zoom and position when changing image (L)">Lock zoom</button>
+  <button id="stripBtn" title="Show / hide thumbnails (T)">Thumbnails</button>
+  <button id="lockBtn"title="Keep zoom and position when changing image (L)">Lock zoom</button>
   <button id="wfBtn" title="Show / hide the embedded workflow (W)">Workflow</button>
   <span class="winctl">
     <button id="minBtn" title="Minimize">&#xE921;</button>
@@ -28,6 +29,14 @@
   </span>
 </div>
 <div id="stage"><div id="msg"></div></div>
+<div id="strip">
+  <div id="filters">
+    <button data-filter="all" title="All files">All <b></b></button>
+    <button data-filter="kept" title="Files not marked for deletion">Kept <b></b></button>
+    <button data-filter="marked" title="Files marked for deletion">Marked <b></b></button>
+  </div>
+  <div id="thumbs"></div>
+</div>
 <div id="wf" hidden></div>
 <div id="modal" hidden>
   <div class="box">

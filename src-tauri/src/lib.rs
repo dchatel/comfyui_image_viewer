@@ -1,3 +1,5 @@
+mod thumbs;
+
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -136,6 +138,21 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DirWatcher::default())
+        // thumb://localhost/<url-encoded path> (http://thumb.localhost/... on Windows)
+        .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, request, responder| {
+            let path = thumbs::percent_decode(request.uri().path().trim_start_matches('/'));
+            std::thread::spawn(move || {
+                let response = match thumbs::thumbnail(&path) {
+                    // The URL carries the file's mtime, so a cached thumbnail never goes stale.
+                    Ok(bmp) => tauri::http::Response::builder()
+                        .header("Content-Type", "image/bmp")
+                        .header("Cache-Control", "max-age=31536000, immutable")
+                        .body(bmp),
+                    Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
+                };
+                responder.respond(response.unwrap());
+            });
+        })
         .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, trash_marks, read_file, startup_path, pick_file])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

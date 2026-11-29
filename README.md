@@ -9,6 +9,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 - Videos and animations (mp4, webm, mov, animated webp/png, gif) play in a loop.
 - **Del** toggles a deletion mark (red border). Marked files go to the Recycle Bin when you close the viewer or open another folder, after a confirmation. Marks are saved, so a crash does not lose them.
 - **Workflow** shows the ComfyUI workflow embedded in the file.
+- **Thumbnails** (`T`) shows a strip of the folder, using the Windows thumbnail cache (videos included). Its filters — All, Kept, Marked — also apply to ←/→: the Marked filter is a final review before files go to the Recycle Bin.
 
 ## Keys
 
@@ -20,6 +21,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 | `L` | Lock zoom and position when changing file |
 | Del | Toggle the deletion mark |
 | `W` | Show / hide the workflow (←/→ keep working and update it) |
+| `T` | Show / hide the thumbnail strip |
 | Space, `M` | Play/pause, mute (videos) |
 | F11 | Fullscreen |
 | Ctrl+O | Open a file (or drop one on the window) |

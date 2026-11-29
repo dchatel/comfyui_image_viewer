@@ -13,8 +13,11 @@ const SORTS = {
   'name-asc': byName,
 };
 
-let dir = null, sep = '\\', entries = [], idx = -1, marks = new Set();
-let sort = 'date-desc', lock = false;
+// `all` is the sorted folder listing; `entries` is what the filter keeps, and what navigation and the strip walk.
+let dir = null, sep = '\\', all = [], entries = [], idx = -1, marks = new Set();
+let sort = 'date-desc', filter = 'all', lock = false;
+const FILTERS = { all: () => true, kept: e => !marks.has(e.name), marked: e => marks.has(e.name) };
+const EMPTY = { all: 'No images or videos in this folder', kept: 'Every file is marked for deletion', marked: 'No file marked for deletion' };
 let media = null, pending = null, natural = [0, 0], preloaded = [];
 let view = { k: 1, x: 0, y: 0 }, fitted = true;
 let reader = null, wfPath = null;
@@ -44,9 +47,22 @@ async function openPath(path) {
   dir = f.dir;
   sep = dir.includes('\\') ? '\\' : '/';
   marks = new Set(f.marks);
-  entries = f.entries.sort(SORTS[sort]);
+  all = f.entries.sort(SORTS[sort]);
+  setFilter('all', false);
   const i = f.file ? entries.findIndex(e => e.name === f.file) : 0;
   show(Math.max(0, i), true);
+}
+
+function applyFilter() {
+  entries = all.filter(FILTERS[filter]);
+  renderStrip();
+}
+function setFilter(f, keep = true) {
+  filter = f;
+  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === f));
+  const cur = current();
+  applyFilter();
+  if (keep) show(Math.max(0, entries.indexOf(cur)));
 }
 
 // Re-list after a change on disk. Staying on the newest file follows new outputs as they arrive.
@@ -55,13 +71,14 @@ async function refresh() {
   const list = await invoke('list_dir', { dir });
   const cur = current();
   const newest = cur && entries.every(e => e.mtime <= cur.mtime);
-  entries = list.sort(SORTS[sort]);
-  const names = new Set(entries.map(e => e.name));
+  all = list.sort(SORTS[sort]);
+  const names = new Set(all.map(e => e.name));
   const before = marks.size;
   marks = new Set([...marks].filter(n => names.has(n)));
   if (marks.size !== before) saveMarks();
+  applyFilter();
   let i = cur ? entries.findIndex(e => e.name === cur.name) : 0;
-  if (newest) i = entries.reduce((b, e, j) => e.mtime > entries[b].mtime ? j : b, 0);
+  if (newest && entries.length) i = entries.reduce((b, e, j) => e.mtime > entries[b].mtime ? j : b, 0);
   show(i < 0 ? Math.min(idx, entries.length - 1) : i);
 }
 let refreshTimer;
@@ -71,7 +88,8 @@ function setSort(s) {
   sort = s;
   try { localStorage.setItem('sort', s); } catch {}
   const cur = current();
-  entries.sort(SORTS[sort]);
+  all.sort(SORTS[sort]);
+  applyFilter();
   if (cur) show(entries.indexOf(cur));
 }
 
@@ -83,7 +101,14 @@ function toggleMark() {
   if (!e) return;
   marks.has(e.name) ? marks.delete(e.name) : marks.add(e.name);
   saveMarks();
-  updateInfo();
+  if (filter === 'all') {
+    thumbEls.get(e.name)?.classList.toggle('marked', marks.has(e.name));
+    return updateInfo();
+  }
+  // The file leaves the filtered list: show the one that takes its place.
+  const i = idx;
+  applyFilter();
+  show(Math.min(i, entries.length - 1));
 }
 
 // Ask before sending marked files to the Recycle Bin; false when the user cancels.
@@ -121,7 +146,7 @@ function show(i, newFolder = false) {
     idx = -1;
     stage.querySelector('.media')?.remove();
     media = pending = null;
-    msg.textContent = dir ? 'No images or videos in this folder' : 'Open a file (Ctrl+O) or drop one here';
+    msg.textContent = dir ? EMPTY[filter] : 'Open a file (Ctrl+O) or drop one here';
     return updateInfo();
   }
   idx = Math.min(Math.max(i, 0), entries.length - 1);
@@ -165,7 +190,69 @@ function updateInfo() {
   $('#markinfo').textContent = marks.size ? `🗑 ${marks.size} marked` : '';
   stage.classList.toggle('marked', !!e && marks.has(e.name));
   win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');
+  const counts = { all: all.length, kept: all.length - marks.size, marked: marks.size };
+  document.querySelectorAll('#filters button').forEach(b => b.querySelector('b').textContent = counts[b.dataset.filter]);
+  document.querySelector('.thumb.cur')?.classList.remove('cur');
+  const t = e && thumbEls.get(e.name);
+  t?.classList.add('cur');
+  if (stripOn) t?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
+
+// ---------- thumbnail strip ----------
+let stripOn = false, thumbEls = new Map();
+try { stripOn = localStorage.getItem('strip') === '1'; } catch {}
+
+// Rebuilds the strip in `entries` order, reusing the elements of files that did not change.
+function renderStrip() {
+  const old = thumbEls;
+  thumbEls = new Map();
+  const frag = document.createDocumentFragment();
+  for (const e of entries) {
+    let t = old.get(e.name);
+    if (!t || t.dataset.mtime != e.mtime) {
+      t = document.createElement('div');
+      t.className = 'thumb';
+      t.dataset.name = e.name;
+      t.dataset.mtime = e.mtime;
+      t.title = e.name;
+      const img = new Image();
+      img.loading = 'lazy';
+      img.draggable = false;
+      img.src = convertFileSrc(fullPath(e), 'thumb') + '?v=' + e.mtime;
+      img.onerror = () => img.remove();
+      t.appendChild(img);
+      if (VIDEO.test(e.name)) t.insertAdjacentHTML('beforeend', '<span class="ext">▶</span>');
+    }
+    t.classList.toggle('marked', marks.has(e.name));
+    thumbEls.set(e.name, t);
+    frag.appendChild(t);
+  }
+  $('#thumbs').replaceChildren(frag);
+}
+
+function toggleStrip() {
+  stripOn = !stripOn;
+  try { localStorage.setItem('strip', stripOn ? '1' : '0'); } catch {}
+  document.body.classList.toggle('strip', stripOn);
+  $('#stripBtn').classList.toggle('on', stripOn);
+  fitted ? fit() : apply();
+  updateInfo();
+}
+
+$('#thumbs').addEventListener('click', e => {
+  const t = e.target.closest('.thumb');
+  if (t) show(entries.findIndex(n => n.name === t.dataset.name));
+});
+$('#thumbs').addEventListener('wheel', e => {
+  e.preventDefault();
+  $('#thumbs').scrollLeft += e.deltaY + e.deltaX;
+}, { passive: false });
+$('#filters').addEventListener('click', e => {
+  const b = e.target.closest('[data-filter]');
+  if (b) { setFilter(b.dataset.filter); b.blur(); }
+});
+document.body.classList.toggle('strip', stripOn);
+$('#stripBtn').classList.toggle('on', stripOn);
 
 // Smallest zoom: the whole image on screen, never upscaled.
 const minK = () => Math.min(stage.clientWidth / natural[0], stage.clientHeight / natural[1], 1);
@@ -267,6 +354,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'End') show(entries.length - 1);
   else if (e.key === 'Delete') toggleMark();
   else if (e.key === 'w' || e.key === 'W') toggleWorkflow();
+  else if (e.key === 't' || e.key === 'T') toggleStrip();
   else if (e.key === 'Escape' && wfPath) closeWorkflow();
   else if (e.key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
   else if (e.key === 'F11') toggleFullscreen();
@@ -297,6 +385,7 @@ const syncMaxButton = async () => {
 win.onResized(syncMaxButton);
 syncMaxButton();
 $('#wfBtn').onclick = toggleWorkflow;
+$('#stripBtn').onclick = toggleStrip;
 $('#sort').onchange = e => { setSort(e.target.value); e.target.blur(); };
 // Keep keyboard shortcuts working after a toolbar click.
 document.querySelectorAll('#bar button').forEach(b => b.addEventListener('click', () => b.blur()));
