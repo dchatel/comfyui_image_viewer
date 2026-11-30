@@ -68,7 +68,51 @@ function createPane(el, letter) {
   });
   el.addEventListener('pointerup', () => { drag = null; el.classList.remove('panning'); });
   el.addEventListener('dblclick', () => p.fitted ? actualSize(p) : fit(p));
+
+  const bar = p.bar = el.querySelector('.vbar'), seekBar = bar.querySelector('.vseek');
+  for (const t of ['pointerdown', 'wheel', 'dblclick']) bar.addEventListener(t, e => e.stopPropagation());
+  bar.addEventListener('pointerdown', () => setActive(p));
+  bar.querySelector('.vplay').onclick = () => togglePlay(p);
+  bar.querySelector('.vmute').onclick = () => { p.media.muted = !p.media.muted; };
+  seekBar.oninput = () => seek(p, +seekBar.value);
+  seekBar.onchange = () => seekBar.blur();
   return p;
+}
+
+const isVideo = p => p.media?.tagName === 'VIDEO';
+const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function updateBar(p) {
+  p.bar.hidden = !isVideo(p);
+  if (p.bar.hidden) return;
+  const v = p.media, seekBar = p.bar.querySelector('.vseek');
+  p.bar.classList.toggle('paused', v.paused);
+  p.bar.querySelector('.vplay').textContent = v.paused ? '' : '';
+  p.bar.querySelector('.vmute').textContent = v.muted ? '' : '';
+  seekBar.max = v.duration || 0;
+  if (document.activeElement !== seekBar) seekBar.value = v.currentTime;
+  p.bar.querySelector('.vtime').textContent = `${fmtTime(v.currentTime)} / ${fmtTime(v.duration || 0)}`;
+}
+
+// With sync on and a video in each pane, play, pause and seek drive both, and the other pane follows `src`'s clock.
+const linked = p => sync && dual && isVideo(p) && isVideo(other(p));
+
+function align(src) {
+  const a = src.media, b = other(src).media;
+  b.currentTime = Math.min(a.currentTime, b.duration || 0);
+  if (a.paused) b.pause();
+  else b.play();
+}
+
+function togglePlay(p) {
+  if (p.media.paused) p.media.play();
+  else p.media.pause();
+  if (linked(p)) align(p);
+}
+
+function seek(p, t) {
+  p.media.currentTime = t;
+  if (linked(p)) align(p);
 }
 
 const panes = [createPane($('#paneA'), 'A'), createPane($('#paneB'), 'B')];
@@ -90,6 +134,7 @@ function show(p, i, newFolder = false) {
     p.media?.remove();
     p.media = p.pending = null;
     p.msg.textContent = dir ? EMPTY[filter] : 'Open a file (Ctrl+O) or drop one here';
+    updateBar(p);
     return updateInfo();
   }
   p.idx = Math.min(Math.max(i, 0), entries.length - 1);
@@ -116,14 +161,28 @@ function show(p, i, newFolder = false) {
     if (sync && dual && o.media) syncTo(o, p);
     else if (lock && !p.fitted && !newFolder) apply(p, false);
     else fit(p, false);
-    if (video) el.play().catch(() => { el.muted = true; el.play(); });
+    updateBar(p);
+    if (!video) return;
+    el.play().catch(() => { el.muted = true; el.play(); });
+    if (linked(p)) align(o);
   });
+  if (video) {
+    for (const t of ['play', 'pause', 'volumechange', 'durationchange']) el.addEventListener(t, () => p.media === el && updateBar(p));
+    el.addEventListener('timeupdate', () => {
+      if (p.media !== el) return;
+      updateBar(p);
+      // The active pane's video is the clock; correct the other one when it drifts, and after a loop.
+      const b = other(p).media;
+      if (p === active && linked(p) && !b.seeking && el.currentTime < b.duration && Math.abs(b.currentTime - el.currentTime) > 0.15) align(p);
+    });
+  }
   el.addEventListener('error', () => {
     if (p.pending !== el) return;
     p.pending = null;
     p.media?.remove();
     p.media = null;
     p.msg.textContent = `Cannot display ${e.name}`;
+    updateBar(p);
   });
   if (video) el.loop = true;
   el.src = src;
@@ -197,7 +256,8 @@ function toggleSync() {
   sync = !sync;
   $('#syncBtn').classList.toggle('on', sync);
   if (sync && dual) syncTo(active, other(active));
-  toast(sync ? 'Zoom and position synchronized' : 'Zoom and position independent');
+  if (linked(active)) align(active);
+  toast(sync ? 'Zoom, position and playback synchronized' : 'Panes independent');
 }
 
 // ---------- folder ----------
@@ -530,13 +590,14 @@ addEventListener('keydown', e => {
   else if (key === 's') toggleSync();
   else if (key === 'Escape' && wfPath) closeWorkflow();
   else if (key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
+  else if (key === 'Escape') win.close();
   else if (key === 'F11') toggleFullscreen();
   else if (wfPath) return;
   else if (key === '0') fit(active);
   else if (key === '1') actualSize(active);
   else if (key === 'l') toggleLock();
-  else if (key === ' ' && media?.tagName === 'VIDEO') media.paused ? media.play() : media.pause();
-  else if (key === 'm' && media?.tagName === 'VIDEO') media.muted = !media.muted;
+  else if (key === ' ' && isVideo(active)) togglePlay(active);
+  else if (key === 'm' && isVideo(active)) media.muted = !media.muted;
   else return;
   e.preventDefault();
 });

@@ -54,3 +54,10 @@ body.fs #stages, body.fs #wf { top:0; }
 #modalOk { background:#8b2323; border-color:#c0392b; }
 #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#333; border:1px solid #555; padding:6px 14px; border-radius:6px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
 #toast.on { opacity:1; }
+.vbar { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); z-index:3; display:flex; align-items:center; gap:8px; width:min(640px, calc(100% - 40px)); box-sizing:border-box; padding:2px 10px; border-radius:6px; background:rgba(0,0,0,.65); cursor:default; opacity:0; transition:opacity .2s; }
+.vbar[hidden] { display:none; }
+.pane:hover .vbar, .vbar.paused { opacity:1; }
+.vbar button { border:0; background:transparent; font:14px "Segoe MDL2 Assets"; padding:6px 4px; }
+.vbar button:hover { background:transparent; color:#fff; }
+.vseek { flex:1; margin:0; accent-color:#6aa8ff; cursor:pointer; }
+.vtime { color:#ccc; white-space:nowrap; font-variant-numeric:tabular-nums; }
