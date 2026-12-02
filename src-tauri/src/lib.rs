@@ -82,6 +82,28 @@ fn set_marks(app: AppHandle, dir: String, names: Vec<String>) -> Result<(), Stri
     fs::write(path, serde_json::to_vec(&all).unwrap()).map_err(|e| e.to_string())
 }
 
+// View settings (sort, filter, thumbnails). Stored here rather than in localStorage, which
+// WebView2 may not flush before the window is destroyed.
+fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("settings.json"))
+}
+
+#[tauri::command]
+fn load_settings(app: AppHandle) -> serde_json::Value {
+    settings_path(&app)
+        .ok()
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
+    let path = settings_path(&app)?;
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(path, serde_json::to_vec(&settings).unwrap()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn trash_marks(app: AppHandle, dir: String, names: Vec<String>) -> Result<(), String> {
     let paths: Vec<PathBuf> = names.iter().map(|n| Path::new(&dir).join(n)).filter(|p| p.exists()).collect();
@@ -184,7 +206,7 @@ pub fn run() {
                 responder.respond(response.unwrap());
             });
         })
-        .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, trash_marks, read_file, startup_path, pick_file, check_update, install_update])
+        .invoke_handler(tauri::generate_handler![open_path, list_dir, set_marks, load_settings, save_settings, trash_marks, read_file, startup_path, pick_file, check_update, install_update])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

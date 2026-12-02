@@ -20,8 +20,6 @@ const FILTERS = { all: () => true, kept: e => !marks.has(e.name), marked: e => m
 const EMPTY = { all: 'No images or videos in this folder', kept: 'Every file is marked for deletion', marked: 'No file marked for deletion' };
 let reader = null, wfPath = null;
 
-try { sort = localStorage.getItem('sort') || sort; } catch {}
-$('#sort').value = sort;
 
 const fullPath = e => dir + sep + e.name;
 const srcOf = e => convertFileSrc(fullPath(e)) + '?v=' + e.mtime;
@@ -189,8 +187,9 @@ function show(p, i, newFolder = false) {
   p.preloaded = [p.idx - 1, p.idx + 1].map(j => entries[j]).filter(n => n && !VIDEO.test(n.name)).map(n => Object.assign(new Image(), { src: srcOf(n) }));
 }
 
-// Smallest zoom: the whole image in the pane, never upscaled.
-const minK = p => Math.min(p.el.clientWidth / p.natural[0], p.el.clientHeight / p.natural[1], 1);
+// Fit fills the pane, upscaling small images; zooming out still goes down to 100 % for those.
+const fitK = p => Math.min(p.el.clientWidth / p.natural[0], p.el.clientHeight / p.natural[1]);
+const minK = p => Math.min(fitK(p), 1);
 
 // Keeps the image covering the pane on axes where it is larger, centered where it is smaller.
 // With sync on, the other pane follows.
@@ -201,14 +200,14 @@ function apply(p, propagate = true) {
   const axis = (pos, size, screen) => size <= screen ? (screen - size) / 2 : Math.min(0, Math.max(screen - size, pos));
   v.x = axis(v.x, w * v.k, W);
   v.y = axis(v.y, h * v.k, H);
-  p.fitted = v.k <= minK(p) + 1e-9;
+  p.fitted = Math.abs(v.k - fitK(p)) < 1e-9;
   p.media.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
-  p.media.classList.toggle('pixel', v.k >= 3);
+  p.media.classList.toggle('pixel', v.k >= 3 && !p.fitted);
   if (propagate && sync && dual) syncTo(p, other(p));
 }
 function fit(p, propagate = true) {
   if (!p.natural[0] || !p.natural[1]) return;
-  p.view.k = 0;
+  p.view.k = fitK(p);
   apply(p, propagate);
 }
 function actualSize(p) {
@@ -270,9 +269,10 @@ async function openPath(path) {
   sep = dir.includes('\\') ? '\\' : '/';
   marks = new Set(f.marks);
   all = f.entries.sort(SORTS[sort]);
-  filter = 'all';
+  // The kept filter applies to the new folder, unless it hides the file being opened.
+  if (f.file && !FILTERS[filter]({ name: f.file })) filter = 'all';
   syncFilterButtons();
-  entries = all.slice();
+  entries = all.filter(FILTERS[filter]);
   renderStrip();
   const i = f.file ? Math.max(0, findName(f.file)) : 0;
   for (const p of shownPanes()) show(p, i, true);
@@ -295,6 +295,7 @@ function syncFilterButtons() {
 }
 function setFilter(f) {
   filter = f;
+  saveSettings();
   syncFilterButtons();
   refilter();
 }
@@ -325,7 +326,7 @@ listen('dir-changed', () => { clearTimeout(refreshTimer); refreshTimer = setTime
 
 function setSort(s) {
   sort = s;
-  try { localStorage.setItem('sort', s); } catch {}
+  saveSettings();
   all.sort(SORTS[sort]);
   refilter();
 }
@@ -406,7 +407,6 @@ function updateInfo() {
 // ---------- thumbnail strip ----------
 // stripJump: the next centering is instant (opening, filter or strip toggle); arrow navigation glides.
 let stripOn = false, thumbEls = new Map(), stripJump = true;
-try { stripOn = localStorage.getItem('strip') === '1'; } catch {}
 
 function centerThumb(t) {
   const thumbs = $('#thumbs');
@@ -450,7 +450,7 @@ function renderStrip() {
 
 function toggleStrip() {
   stripOn = !stripOn;
-  try { localStorage.setItem('strip', stripOn ? '1' : '0'); } catch {}
+  saveSettings();
   document.body.classList.toggle('strip', stripOn);
   $('#stripBtn').classList.toggle('on', stripOn);
   relayout();
@@ -526,8 +526,6 @@ $('#filters').addEventListener('click', e => {
   const b = e.target.closest('[data-filter]');
   if (b) { setFilter(b.dataset.filter); b.blur(); }
 });
-document.body.classList.toggle('strip', stripOn);
-$('#stripBtn').classList.toggle('on', stripOn);
 
 // ---------- workflow ----------
 async function loadWorkflow() {
@@ -641,7 +639,17 @@ $('#updateBtn').onclick = async () => {
   }
 };
 
+const saveSettings = () => invoke('save_settings', { settings: { sort, filter, strip: stripOn } });
+
 (async () => {
+  const s = await invoke('load_settings') ?? {};
+  if (SORTS[s.sort]) sort = s.sort;
+  if (FILTERS[s.filter]) filter = s.filter;
+  stripOn = !!s.strip;
+  $('#sort').value = sort;
+  syncFilterButtons();
+  document.body.classList.toggle('strip', stripOn);
+  $('#stripBtn').classList.toggle('on', stripOn);
   const p = await invoke('startup_path');
   p ? openPath(p) : show(panes[0], 0);
 })();
