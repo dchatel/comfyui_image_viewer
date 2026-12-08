@@ -584,6 +584,11 @@ addEventListener('keydown', e => {
   else if (key === 'Delete') toggleMark();
   else if (key === 'w') toggleWorkflow();
   else if (key === 't') toggleStrip();
+  else if (key === 'f') {
+    const names = Object.keys(FILTERS);
+    setFilter(names[(names.indexOf(filter) + 1) % names.length]);
+    toast({ all: 'All files', kept: 'Kept files', marked: 'Marked files' }[filter]);
+  }
   else if (key === 'd') toggleDual();
   else if (key === 's') toggleSync();
   else if (key === 'Escape' && wfPath) closeWorkflow();

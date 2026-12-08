@@ -24,6 +24,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 | Del | Toggle the deletion mark |
 | `W` | Show / hide the workflow (←/→ keep working and update it) |
 | `T` | Show / hide the thumbnail strip |
+| `F` | Cycle the filter: All, Kept, Marked |
 | `D`, Tab, `S` | Dual view, switch the active pane, sync zoom and position |
 | Ctrl+click a thumbnail | Show it in the other pane |
 | Space, `M` | Play/pause (both videos when synced), mute |
