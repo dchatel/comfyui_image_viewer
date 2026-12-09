@@ -8,7 +8,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 - The folder is watched: new outputs appear live. When you are on the newest file, the viewer follows new ones.
 - Videos and animations (mp4, webm, mov, animated webp/png, gif) play in a loop. Videos get a control bar (play, seek, mute) on hover or when paused.
 - **Del** toggles a deletion mark (red border). Marked files go to the Recycle Bin when you close the viewer or open another folder, after a confirmation. Marks are saved, so a crash does not lose them.
-- **Workflow** shows the ComfyUI workflow embedded in the file.
+- **Workflow** shows the ComfyUI workflow embedded in the file. In dual view it shows both workflows side by side and compares them: changed values, nodes and links are marked, and both graphs move, zoom and open subgraphs together.
 - **Dual view** (`D`) shows two files side by side from the same folder. Each pane has its own file and zoom; the active pane (outlined, switch with Tab or a click) receives the keys. Ctrl+click a thumbnail to show it in the other pane. **Sync** (`S`) links zoom and position, matching displayed sizes so an upscale lines up with its source, and keeps two videos playing in step.
 - **Thumbnails** (`T`) shows a strip of the folder, using the Windows thumbnail cache (videos included). Its filters — All, Kept, Marked — also apply to ←/→: the Marked filter is a final review before files go to the Recycle Bin. The sort order, filter and strip are remembered.
 
@@ -23,6 +23,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 | `L` | Lock zoom and position when changing file |
 | Del | Toggle the deletion mark |
 | `W` | Show / hide the workflow (←/→ keep working and update it) |
+| `C`, `N` / Shift+N | In dual view: dim what did not change, next / previous change |
 | `T` | Show / hide the thumbnail strip |
 | `F` | Cycle the filter: All, Kept, Marked |
 | `D`, Tab, `S` | Dual view, switch the active pane, sync zoom and position |

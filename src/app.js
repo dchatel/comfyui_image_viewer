@@ -18,7 +18,7 @@ let dir = null, sep = '\\', all = [], entries = [], marks = new Set();
 let sort = 'date-desc', filter = 'all', lock = false, dual = false, sync = false;
 const FILTERS = { all: () => true, kept: e => !marks.has(e.name), marked: e => marks.has(e.name) };
 const EMPTY = { all: 'No images or videos in this folder', kept: 'Every file is marked for deletion', marked: 'No file marked for deletion' };
-let reader = null, wfPath = null;
+let wfOn = false;
 
 
 const fullPath = e => dir + sep + e.name;
@@ -123,7 +123,7 @@ function setActive(p) {
   if (p === active) return;
   active = p;
   updateInfo();
-  if (wfPath) loadWorkflow();
+  wfBoxes.forEach((b, i) => b.classList.toggle('active', panes[i] === p));
 }
 
 function show(p, i, newFolder = false) {
@@ -139,7 +139,7 @@ function show(p, i, newFolder = false) {
   const e = current(p), src = srcOf(e);
   p.last = e.name;
   updateInfo();
-  if (p === active && wfPath && wfPath !== fullPath(e)) loadWorkflow();
+  if (wfOn && shownPanes().includes(p)) loadWorkflow(p);
   if (p.media?.dataset.src === src && !newFolder) return;
   const video = VIDEO.test(e.name);
   const el = video ? document.createElement('video') : new Image();
@@ -249,6 +249,7 @@ function toggleDual() {
   }
   relayout();
   updateInfo();
+  if (wfOn) showWorkflows();
 }
 
 function toggleSync() {
@@ -528,26 +529,42 @@ $('#filters').addEventListener('click', e => {
 });
 
 // ---------- workflow ----------
-async function loadWorkflow() {
-  const e = current();
-  wfPath = fullPath(e);
-  const r = await WorkflowReader.extract(new Uint8Array(await invoke('read_file', { path: wfPath })));
-  if (wfPath !== fullPath(current())) return;
-  if (!r) {
+// One reader per pane. In dual view they are linked: they compare their workflows and move together.
+const wfBoxes = [$('#wfA'), $('#wfB')], wfViews = [];
+const wfView = i => wfViews[i] ??= WorkflowReader.createView(wfBoxes[i]);
+wfBoxes[0].classList.add('active');
+
+async function loadWorkflow(p) {
+  const i = panes.indexOf(p), box = wfBoxes[i], e = current(p), path = e ? fullPath(e) : '';
+  if (box.dataset.path === path) return;
+  box.dataset.path = path;
+  const r = path && await WorkflowReader.extract(new Uint8Array(await invoke('read_file', { path })));
+  if (!wfOn || box.dataset.path !== path) return;
+  if (!r && !dual) {
     closeWorkflow();
-    return toast(`No workflow in ${e.name}`);
+    return toast(`No workflow in ${e?.name ?? 'this pane'}`);
   }
-  reader ??= WorkflowReader.createView($('#wf'));
+  box.classList.toggle('empty', !r);
+  box.querySelector('.wfmsg').textContent = r ? '' : `No workflow in ${e?.name ?? 'this pane'}`;
+  if (r) wfView(i).open(r, e.name);
+}
+function showWorkflows() {
+  wfOn = true;
   $('#wf').hidden = false;
+  wfBoxes[1].hidden = !dual;
   $('#wfBtn').classList.add('on');
-  reader.open(r, e.name);
+  if (dual) WorkflowReader.link(wfView(0), wfView(1));
+  else if (wfViews[0]) WorkflowReader.link(wfViews[0], null);
+  for (const p of shownPanes()) loadWorkflow(p);
 }
 function closeWorkflow() {
-  wfPath = null;
+  wfOn = false;
   $('#wf').hidden = true;
   $('#wfBtn').classList.remove('on');
+  for (const b of wfBoxes) b.dataset.path = '';
 }
-const toggleWorkflow = () => wfPath ? closeWorkflow() : current() && loadWorkflow();
+const toggleWorkflow = () => wfOn ? closeWorkflow() : current() && showWorkflows();
+wfBoxes.forEach((b, i) => b.addEventListener('pointerdown', () => dual && setActive(panes[i]), true));
 
 // ---------- input ----------
 async function pickFile() {
@@ -571,7 +588,7 @@ function toggleLock() {
 addEventListener('keydown', e => {
   if (modalKey) return modalKey(e);
   if (e.target.closest?.('input, select, textarea')) return;
-  if (wfPath && reader.handleKey(e)) return;
+  if (wfOn && wfViews[panes.indexOf(active)]?.handleKey(e)) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key, media = active.media;
   if (e.ctrlKey && key === 'o') pickFile();
   else if (key === 'ArrowRight') show(active, active.idx + 1);
@@ -591,11 +608,11 @@ addEventListener('keydown', e => {
   }
   else if (key === 'd') toggleDual();
   else if (key === 's') toggleSync();
-  else if (key === 'Escape' && wfPath) closeWorkflow();
+  else if (key === 'Escape' && wfOn) closeWorkflow();
   else if (key === 'Escape' && document.body.classList.contains('fs')) toggleFullscreen();
   else if (key === 'Escape') win.close();
   else if (key === 'F11') toggleFullscreen();
-  else if (wfPath) return;
+  else if (wfOn) return;
   else if (key === '0') fit(active);
   else if (key === '1') actualSize(active);
   else if (key === 'l') toggleLock();
