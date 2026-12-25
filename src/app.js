@@ -155,6 +155,7 @@ function show(p, i, newFolder = false) {
     p.natural = video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight];
     p.msg.textContent = '';
     p.el.appendChild(el);
+    updateDims();
     const o = other(p);
     if (sync && dual && o.media) syncTo(o, p);
     else if (lock && !p.fitted && !newFolder) apply(p, false);
@@ -376,9 +377,15 @@ win.onCloseRequested(async e => {
 
 // ---------- info ----------
 let markedThumbs = [];
+// Empty until the active pane's file is loaded, so the size never belongs to the previous one.
+function updateDims() {
+  const e = current(), shown = e && active.media?.dataset.src === srcOf(e);
+  $('#dims').textContent = shown ? active.natural.join(' × ') : '';
+}
 function updateInfo() {
   const e = current();
   $('#name').textContent = e ? e.name : '';
+  updateDims();
   $('#pos').textContent = e ? `${active.idx + 1} / ${entries.length}` : '';
   $('#markinfo').textContent = marks.size ? `🗑 ${marks.size} marked` : '';
   win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');

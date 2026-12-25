@@ -9,7 +9,7 @@ button.on { background:#2d4a73; border-color:#6aa8ff; }
 .winctl button:hover { background:#333; }
 .winctl #closeBtn:hover { background:#c42b1c; color:#fff; }
 #name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-#pos { color:#999; white-space:nowrap; }
+#dims, #pos { color:#999; white-space:nowrap; }
 #markinfo { color:#ff6b6b; white-space:nowrap; }
 .spacer { flex:1; }
 #updateBtn { background:#2e5b34; border-color:#4caf50; }
