@@ -382,10 +382,21 @@ function updateDims() {
   const e = current(), shown = e && active.media?.dataset.src === srcOf(e);
   $('#dims').textContent = shown ? active.natural.join(' × ') : '';
 }
+// ComfyUI does not save the generation time. A %date:yyyy-MM-dd hh-mm-ss% prefix holds the time the prompt was
+// queued, and mtime the time the file was saved. Past a day, the file was surely modified since.
+function tookOf(e) {
+  const m = e.name.match(/(\d{4})-(\d\d)-(\d\d)[ _T-](\d\d)-(\d\d)-(\d\d)(?!\d)/);
+  if (!m) return '';
+  const [, y, mo, d, h, mi, s] = m.map(Number);
+  const t = Math.floor((e.mtime - new Date(y, mo - 1, d, h, mi, s)) / 1000);
+  if (t < 1 || t >= 86400) return '';
+  return '≈ ' + (t < 60 ? `${t} s` : t < 3600 ? `${Math.floor(t / 60)} min ${t % 60} s` : `${Math.floor(t / 3600)} h ${Math.floor(t % 3600 / 60)} min`);
+}
 function updateInfo() {
   const e = current();
   $('#name').textContent = e ? e.name : '';
   updateDims();
+  $('#took').textContent = e ? tookOf(e) : '';
   $('#pos').textContent = e ? `${active.idx + 1} / ${entries.length}` : '';
   $('#markinfo').textContent = marks.size ? `🗑 ${marks.size} marked` : '';
   win.setTitle(e ? `${e.name} — ComfyUI Image Viewer` : 'ComfyUI Image Viewer');

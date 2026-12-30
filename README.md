@@ -6,6 +6,7 @@ Fast image and video viewer for Windows, made for sorting ComfyUI outputs. Built
 
 - Opens on the file you launched it with, and lists every image and video of its folder. The window reopens on the screen, position and size it was closed in (maximized the first time).
 - The folder is watched: new outputs appear live. When you are on the newest file, the viewer follows new ones.
+- The title bar shows the dimensions and, for files named with a `%date:yyyy-MM-dd hh-mm-ss%` prefix, the estimated generation time: from queuing (name) to saving (file date), queue wait included.
 - Videos and animations (mp4, webm, mov, animated webp/png, gif) play in a loop. Videos get a control bar (play, seek, mute) on hover or when paused.
 - **Del** toggles a deletion mark (red border). Marked files go to the Recycle Bin when you close the viewer or open another folder, after a confirmation. Marks are saved, so a crash does not lose them.
 - **Workflow** shows the ComfyUI workflow embedded in the file. In dual view it shows both workflows side by side and compares them: changed values, nodes and links are marked, and both graphs move, zoom and open subgraphs together.
